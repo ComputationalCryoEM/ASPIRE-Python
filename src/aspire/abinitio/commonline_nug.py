@@ -1032,7 +1032,7 @@ class CommonlineNUG(Orient3D):
         diffs = blocks[:, :, 0, 0]
         sums = blocks[:, :, 0, 2]
         ZZbar = diffs / np.abs(diffs)
-        ZZ = sums / np.abs(sums)
+        ZZ = -sums / np.abs(sums)
 
         # Angular synchronization of the difference phases recovers
         # exp(i * alpha_i) up to a common phase.
