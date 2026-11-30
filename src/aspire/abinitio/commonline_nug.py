@@ -976,8 +976,6 @@ class CommonlineNUG(Orient3D):
         :return: Estimated beta angles in radians, with shape (n_img,).
         """
         N = self.n_img
-        B1 = np.zeros((N, N), dtype=np.float64)
-        B2 = np.zeros((N, N), dtype=np.float64)
 
         # The cyclic symmetry degree-one block gives
         #
@@ -986,11 +984,9 @@ class CommonlineNUG(Orient3D):
         #
         # Therefore, B1 and B2 are approximately rank-one outer-product
         # matrices containing the sine and cosine factors, respectively.
-        for i in range(N):
-            for j in range(N):
-                Xij = X1[3 * i : 3 * (i + 1), 3 * j : 3 * (j + 1)]
-                B1[i, j] = abs(Xij[0, 0]) * 2
-                B2[i, j] = np.real(Xij[1, 1])
+        blocks = X1.reshape(N, 3, N, 3).transpose(0, 2, 1, 3)
+        B1 = 2 * abs(blocks[:, :, 0, 0])
+        B2 = np.real(blocks[:, :, 1, 1])
 
         # Recover vectors approximating sin(beta_i) and cos(beta_i) from
         # the leading eigenpairs of their rank-one Gram matrices.
@@ -1022,8 +1018,6 @@ class CommonlineNUG(Orient3D):
         :return: Estimated alpha angles in radians, with shape (n_img,).
         """
         N = self.n_img
-        ZZbar = np.zeros((N, N), dtype=np.complex128)
-        ZZ = np.zeros((N, N), dtype=np.complex128)
 
         # The same degree-one block also gives the pairwise phase measurements
         #
@@ -1034,18 +1028,11 @@ class CommonlineNUG(Orient3D):
         #       = exp(i * (alpha_i + alpha_j)).
         #
         # Store these as the difference-phase and sum-phase matrices.
-        for i in range(N):
-            for j in range(N):
-                Xij = X1[
-                    3 * i : 3 * (i + 1),
-                    3 * j : 3 * (j + 1),
-                ]
-
-                z = Xij[0, 0]
-                ZZbar[i, j] = z / abs(z)
-
-                z = Xij[0, 2]
-                ZZ[i, j] = -z / abs(z)
+        blocks = X1.reshape(N, 3, N, 3).transpose(0, 2, 1, 3)
+        diffs = blocks[:, :, 0, 0]
+        sums = blocks[:, :, 0, 2]
+        ZZbar = diffs / np.abs(diffs)
+        ZZ = sums / np.abs(sums)
 
         # Angular synchronization of the difference phases recovers
         # exp(i * alpha_i) up to a common phase.
@@ -1074,17 +1061,16 @@ class CommonlineNUG(Orient3D):
             each has shape (n_img,).
         """
         N = self.n_img
-        B1 = np.zeros((N, N), dtype=np.float64)
 
         # Combining two entries of the dihedral degree-two block isolates
         #
         #   B1[i, j] = cos(beta_i)^2 * cos(beta_j)^2.
         #
         # Thus, B1 is approximately a rank-one outer-product matrix.
-        for i in range(N):
-            for j in range(N):
-                Xij = X2[5 * i : 5 * (i + 1), 5 * j : 5 * (j + 1)]
-                B1[i, j] = np.real((Xij[2, 2] - 2 * abs(Xij[0, 0]) + 0.5) / 3 * 2)
+        blocks = X2.reshape(N, 5, N, 5).transpose(0, 2, 1, 3)
+        B1 = np.real(
+            (blocks[:, :, 2, 2] - 2 * np.abs(blocks[:, :, 0, 0]) + 0.5) / 3 * 2
+        )
 
         # Recover the vector cos(beta_i)^2 from the leading eigenpair.
         # In the ideal case, its entries should be nonnegative. To account
@@ -1101,24 +1087,17 @@ class CommonlineNUG(Orient3D):
         # ambiguity, as described in the paper.
         beta_est = np.arccos(np.sqrt(np.clip(b1, 0, 1)))
 
-        Aminus = np.zeros((N, N), dtype=np.complex128)
-        Aplus = np.zeros((N, N), dtype=np.complex128)
-
         # Divide two degree-two block entries by their known sin(2*beta)
         # factors to recover the pairwise phases:
         #
         #   Aminus[i, j] = exp(i * (alpha_i - alpha_j))
         #   Aplus[i, j]  = exp(i * (alpha_i + alpha_j)).
-        for i in range(N):
-            for j in range(N):
-                Xij = X2[5 * i : 5 * (i + 1), 5 * j : 5 * (j + 1)]
+        sin2beta = np.sin(2 * beta_est)
+        phase_scale = np.outer(sin2beta, sin2beta)
+        phase_scale = np.maximum(phase_scale, 1e-6)
 
-                # Avoid division by a numerically vanishing sin(2*beta) factor.
-                phase_scale = np.sin(2 * beta_est[i]) * np.sin(2 * beta_est[j])
-                phase_scale = max(phase_scale, 1e-6)
-
-                Aminus[i, j] = Xij[1, 1] / phase_scale * 8 / 3
-                Aplus[i, j] = -Xij[1, 3] / phase_scale * 8 / 3
+        Aminus = blocks[:, :, 1, 1] / phase_scale * 8 / 3
+        Aplus = -blocks[:, :, 1, 3] / phase_scale * 8 / 3
 
         # Angular synchronization of the difference phases recovers
         # exp(i * alpha_i) up to a common phase.
