@@ -337,7 +337,7 @@ def g_sync(rots, rots_gt, symmetry):
 
     if isinstance(sym_grp, CnSymmetryGroup):
         return g_sync_cyclic(rots, rots_gt, symmetry)
-    # else
+
     return g_sync_finite_group(rots, rots_gt, symmetry)
 
 
