@@ -2859,16 +2859,11 @@ class _FejerConstraints:
         contain all packed pairs. The output has one row per SO(3) grid point
         and one column per input image pair.
         """
-        tmp = xp.concatenate((X0, X1), axis=0)
-
-        if self.is_asymmetric:
-            # C1 passes a chunk containing only distinct image pairs.
-            return self.AI_mat_offdiag @ tmp
-
-        # The symmetric solver passes all packed pairs, including self-pairs.
-        z = xp.zeros((self.AI_mat_offdiag.shape[0], self.n_packed), dtype=np.float64)
-        z[:, self.idx_diag] = self.AI_mat_diag @ tmp[:, self.idx_diag]
-        z[:, self.idx_offdiag] = self.AI_mat_offdiag @ tmp[:, self.idx_offdiag]
+        X01 = xp.concatenate((X0, X1), axis=0)
+        z = self.AI_mat_offdiag @ X01
+        if not self.is_asymmetric:
+            # The symmetric solver passes all packed pairs, including self-pairs.
+            z[:, self.idx_diag] = self.AI_mat_diag @ X01[:, self.idx_diag]
         return z
 
     def fun_AIT_chunk(self, yI_chunk):
@@ -2884,15 +2879,18 @@ class _FejerConstraints:
         Return the two representation blocks in packed image-pair order. The
         self-pair columns are zero for C1.
         """
-        Z = xp.zeros((self.AI_mat_offdiag.shape[1], self.n_packed), dtype=np.float64)
-
         if self.is_asymmetric:
+            # C1 keeps the chunked calculation to limit GPU memory use.
+            Z = xp.zeros(
+                (self.AI_mat_offdiag.shape[1], self.n_packed), dtype=np.float64
+            )
             for columns in self.pair_chunks():
                 packed_columns = self.idx_offdiag[columns]
                 Z[:, packed_columns] = self.fun_AIT_chunk(yI[:, columns])
         else:
+            # Apply the distinct-pair adjoint to all columns, then correct self-pairs.
+            Z = self.AI_mat_offdiag.T @ yI
             Z[:, self.idx_diag] = self.AI_mat_diag.T @ yI[:, self.idx_diag]
-            Z[:, self.idx_offdiag] = self.AI_mat_offdiag.T @ yI[:, self.idx_offdiag]
 
         return Z[: self.D0], Z[self.D0 :]
 
