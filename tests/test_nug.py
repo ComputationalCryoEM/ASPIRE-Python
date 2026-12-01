@@ -12,8 +12,13 @@ from aspire.abinitio.commonline_nug import (
 from aspire.downloader import emdb_2660
 from aspire.numeric import xp
 from aspire.source import Simulation
-from aspire.utils import mean_aligned_angular_distance
-from aspire.volume import CnSymmetricVolume, DnSymmetricVolume, TSymmetricVolume
+from aspire.utils import Rotation, mean_aligned_angular_distance
+from aspire.volume import (
+    AsymmetricVolume,
+    CnSymmetricVolume,
+    DnSymmetricVolume,
+    TSymmetricVolume,
+)
 
 DTYPE = [np.float64, np.float32]
 RESOLUTION = [48, 49]
@@ -207,6 +212,34 @@ def test_estimate_rotations(orient_est):
             orient_est.rotations, orient_est.src.rotations, orient_est.sym_grp
         )
     mean_aligned_angular_distance(orient_est.rotations, gt_rots, 10.0)
+
+
+@pytest.mark.parametrize(
+    "symmetry, Volume",
+    [
+        ("C1", AsymmetricVolume),
+        ("C3", CnSymmetricVolume),
+        ("D3", DnSymmetricVolume),
+    ],
+)
+def test_recover_rotations_from_ground_truth_X(symmetry, Volume):
+    """
+    Recover rotations from exact representation matrices without ADMM.
+    """
+    volume_args = {} if symmetry == "C1" else {"order": 3}
+    vol = Volume(L=16, C=1, dtype=np.float64, **volume_args).generate()
+    src = Simulation(n=15, vols=vol, offsets=0, amplitudes=1).cache()
+
+    nug = CommonlineNUG(src)
+    nug.X_est = nug.form_ground_truth_X(Rotation(src.rotations).angles)
+    nug.recover_rotations()
+
+    gt_rots = src.rotations
+    if symmetry != "C1":
+        gt_rots = g_sync(nug.rotations, gt_rots, symmetry)
+
+    # Estimates should be very close after alignment.
+    mean_aligned_angular_distance(nug.rotations, gt_rots, 1e-3)
 
 
 def test_c1_admm_pair_batching():
