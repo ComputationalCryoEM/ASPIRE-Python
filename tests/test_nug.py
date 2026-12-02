@@ -22,9 +22,6 @@ from aspire.volume import (
 
 DTYPE = [np.float64, np.float32]
 RESOLUTION = [48, 49]
-N_IMG = [30]
-OFFSETS = [0, None]
-SYMMETRY = ["C1", "C3", "C4", "D3", "D4"]
 SEED = 1980
 
 
@@ -38,17 +35,12 @@ def resolution(request):
     return request.param
 
 
-@pytest.fixture(params=N_IMG, ids=lambda x: f"n images={x}", scope="module")
-def n_img(request):
-    return request.param
-
-
-@pytest.fixture(params=OFFSETS, ids=lambda x: f"offsets={x}", scope="module")
+@pytest.fixture(scope="module")
 def offsets(request):
     return request.param
 
 
-@pytest.fixture(params=SYMMETRY, ids=lambda x: f"symmetry={x}", scope="module")
+@pytest.fixture(scope="module")
 def symmetry(request):
     return request.param
 
@@ -82,9 +74,9 @@ def volume(symmetry, resolution, dtype):
 
 
 @pytest.fixture(scope="module")
-def source(n_img, offsets, volume):
+def source(offsets, volume):
     src = Simulation(
-        n=n_img,
+        n=35,
         vols=volume,
         offsets=offsets,
         amplitudes=1,
@@ -94,19 +86,23 @@ def source(n_img, offsets, volume):
 
 
 @pytest.fixture(scope="module")
-def orient_est(source):
+def orient_est(request, source, offsets):
+    max_iter, pr_iters = request.param
+
     max_shift = 0
     shift_step = 1
-    if source.offsets.all() != 0:
+    if offsets is None:
         max_shift = 0.30
         shift_step = 0.5
+
     orient_est = CommonlineNUG(
         source,
         max_shift=max_shift,
         shift_step=shift_step,
-        max_iter=201,
-        pr_iters=None,
+        max_iter=max_iter,
+        pr_iters=pr_iters,
         verbose=False,
+        rng=SEED,
     )
     orient_est.estimate_rotations()
     return orient_est
@@ -186,32 +182,40 @@ def test_dtypes(volume):
     assert rots.dtype == src.dtype
 
 
-@pytest.mark.expensive
-def test_estimate_rotations_pairwise(orient_est):
+@pytest.mark.parametrize(
+    "symmetry,dtype,resolution,offsets,orient_est",
+    [
+        # Long PR workflow: one accuracy check per solver or recovery path.
+        pytest.param("C1", np.float64, 48, 0, (200, None), marks=pytest.mark.expensive),
+        pytest.param(
+            "C3", np.float32, 49, None, (200, None), marks=pytest.mark.expensive
+        ),
+        pytest.param("D3", np.float64, 49, 0, (200, None), marks=pytest.mark.expensive),
+        # Manual GPU runs: full ADMM iterations and proximal refinement steps.
+        pytest.param("C4", np.float64, 48, 0, (500, 3), marks=pytest.mark.nug),
+        pytest.param("D4", np.float64, 48, 0, (500, 5), marks=pytest.mark.nug),
+        pytest.param("D3", np.float32, 48, None, (500, 3), marks=pytest.mark.nug),
+    ],
+    indirect=True,
+)
+def test_estimate_rotations_accuracy(orient_est):
     """
-    Check mean squared error between estimates and ground truth
-    pairwise rotations, Rij. This serves as a reference to the error
-    metric used by the researcher in the related publication.
+    Compare estimated rotations to ground truth using the pairwise MSE
+    from the publication and the mean aligned angular distance in degrees.
     """
-    MSE = compare_rots_sym(
-        orient_est.rotations, orient_est.src.rotations, orient_est.sym_grp
-    )
-    np.testing.assert_array_less(MSE, 0.15)
-
-
-@pytest.mark.expensive
-def test_estimate_rotations(orient_est):
-    """
-    Check that the mean angular distance between estimates and ground
-    truth, after symmetry synchronization and global alignment, are
-    within 10 degrees.
-    """
+    rotations = orient_est.rotations
     gt_rots = orient_est.src.rotations
-    if orient_est.sym_grp.order > 1:
-        gt_rots = g_sync(
-            orient_est.rotations, orient_est.src.rotations, orient_est.sym_grp
-        )
-    mean_aligned_angular_distance(orient_est.rotations, gt_rots, 10.0)
+    sym_grp = orient_est.sym_grp
+
+    mse = compare_rots_sym(rotations, gt_rots, sym_grp)
+
+    if sym_grp.order > 1:
+        gt_rots = g_sync(rotations, gt_rots, sym_grp)
+    maad = mean_aligned_angular_distance(rotations, gt_rots)
+
+    assert (
+        mse < 0.15 and maad < 10.0
+    ), f"Pairwise MSE: {mse} (limit 0.15); MAAD: {maad} (limit 10)"
 
 
 @pytest.mark.parametrize(
