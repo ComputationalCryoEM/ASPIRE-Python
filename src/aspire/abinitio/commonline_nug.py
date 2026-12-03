@@ -2834,14 +2834,13 @@ class _FejerConstraints:
         Compute the denominator for the Fejer inequality-multiplier update.
 
         The largest eigenvalue of AI @ AI.T is computed from the smaller
-        AI.T @ AI Gram matrix. Retain the fixed 2000 offset used by the
-        original implementation.
+        AI.T @ AI Gram matrix.
 
         :param AI: Real Fejer inequality operator of shape (Ngrid, D0 + D1).
 
-        :return: Largest eigenvalue of AI @ AI.T, plus 2000.
+        :return: Largest eigenvalue of AI @ AI.T.
         """
-        return xp.linalg.eigvalsh(AI.T @ AI)[-1] + 2000
+        return xp.linalg.eigvalsh(AI.T @ AI)[-1]
 
     def pair_chunks(self):
         """
