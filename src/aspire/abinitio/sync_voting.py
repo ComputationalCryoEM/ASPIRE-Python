@@ -86,9 +86,14 @@ def _syncrotations(S):
     # combinations of the column space of S, namely, W^{T}.
 
     # Extract three eigenvectors corresponding to non-zero eigenvalues.
-    d, v = stable_eigsh(S, 10)
+    # For small matrices, compute the full spectrum directly.
+    if S.shape[0] <= 10:
+        d, v = np.linalg.eigh(S)
+    else:
+        d, v = stable_eigsh(S, 10)
+
     sort_idx = np.argsort(-d)
-    logger.info(f"Top 10 eigenvalues from synchronization voting matrix: {d[sort_idx]}")
+    logger.info(f"Leading eigenvalues of the synchronization matrix: {d[sort_idx]}")
 
     # Only need the top 3 eigen-vectors.
     v = v[:, sort_idx[:3]]
