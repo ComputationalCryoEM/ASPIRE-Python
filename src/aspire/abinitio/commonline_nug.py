@@ -2094,19 +2094,19 @@ class _SymmetricADMM:
 
         Replaces yI using the current solver state and penalty parameter.
         """
-        Z0, Z1, _, _, _ = self.equality.fun_AET(self.yE, self.yEq)
+        Z0, Z1 = self.equality.fun_AET(self.yE, self.yEq)[:2]
+
+        # Only yI changes during the inner iterations.
+        fixed0 = -self.X0 / self.rho + self.C0 - self.S0 - Z0
+        del Z0
+        fixed1 = -self.X1 / self.rho + self.C1 - self.S1 - Z1
+        del Z1
+        dual_offset = self.fejer.bI / self.rho / self.fejer.Lambda
 
         for _ in range(self.Nstep_yI):
             AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
-            tmp = self.fejer.fun_AI(
-                -self.X0 / self.rho + self.C0 - self.S0 - Z0 - AIT_yI0,
-                -self.X1 / self.rho + self.C1 - self.S1 - Z1 - AIT_yI1,
-            )
-            self.yI = (
-                self.yI
-                + self.fejer.bI / self.rho / self.fejer.Lambda
-                + tmp / self.fejer.Lambda
-            )
+            AI_residual = self.fejer.fun_AI(fixed0 - AIT_yI0, fixed1 - AIT_yI1)
+            self.yI = self.yI + dual_offset + AI_residual / self.fejer.Lambda
             self.yI = xp.maximum(self.yI, 0)
 
     def update_X(self):
