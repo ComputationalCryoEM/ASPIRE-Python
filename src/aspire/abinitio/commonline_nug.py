@@ -1969,6 +1969,7 @@ class _SymmetricADMM:
 
         # Initialize the constraint multipliers.
         self.yI = xp.zeros((self.Ngrid, self.blocks.n_packed), dtype=xp.float64)
+        self._cached_AIT_yI = None
         self.yE = xp.zeros(equality.bE.shape, dtype=xp.float64)
         self.yEq = xp.zeros(equality.bEq.shape, dtype=xp.float64)
 
@@ -2000,6 +2001,7 @@ class _SymmetricADMM:
                     self.update_yI()
 
             self.update_X()
+            self._cached_AIT_yI = None
             if t % 100 == 0:
                 self.print_updates()
             self.update_rho()
@@ -2021,7 +2023,7 @@ class _SymmetricADMM:
         Z0, Z1, Zd0, Zd1, Zq = self.equality.fun_AET(self.yE, self.yEq)
 
         # Inequality multipliers mapped back to the X0/X1 variable blocks.
-        AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
+        AIT_yI0, AIT_yI1 = self._get_AIT_yI()
 
         # Unconstrained slack updates before PSD projection.
         S0 = self.C0 - Z0 - AIT_yI0 - self.X0 / self.rho
@@ -2072,7 +2074,7 @@ class _SymmetricADMM:
 
         Replaces yE and yEq.
         """
-        AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
+        AIT_yI0, AIT_yI1 = self._get_AIT_yI()
         z, zq = self.equality.fun_AE(
             -self.X0 / self.rho + self.C0 - self.S0 - AIT_yI0,
             -self.X1 / self.rho + self.C1 - self.S1 - AIT_yI1,
@@ -2094,6 +2096,9 @@ class _SymmetricADMM:
 
         Update yI in place, one batch of packed image pairs at a time.
         """
+        # This update changes yI in place, so discard its saved adjoint.
+        self._cached_AIT_yI = None
+
         Z0, Z1 = self.equality.fun_AET(self.yE, self.yEq)[:2]
 
         # Only yI changes during the inner iterations.
@@ -2130,7 +2135,7 @@ class _SymmetricADMM:
         Replaces X0, X1, Xd0, Xd1, and Xq.
         """
         Z0, Z1, Zd0, Zd1, Zq = self.equality.fun_AET(self.yE, self.yEq)
-        AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
+        AIT_yI0, AIT_yI1 = self._get_AIT_yI()
         tmp = self.S0 + Z0 + AIT_yI0 - self.C0
         self.X0 = self.X0 + self.mult * self.rho * tmp
         resX0 = xp.linalg.norm(tmp)
@@ -2172,6 +2177,14 @@ class _SymmetricADMM:
             self.rho = self.rho * self.factor
         if d_resnorm < self.ratio * p_resnorm:
             self.rho = self.rho / self.factor
+
+    def _get_AIT_yI(self):
+        """
+        Return the Fejer adjoint for the current inequality multipliers.
+        """
+        if self._cached_AIT_yI is None:
+            self._cached_AIT_yI = self.fejer.fun_AIT(self.yI)
+        return self._cached_AIT_yI
 
     # ----------------------------- Optional iteration logging ------------------------------
 
