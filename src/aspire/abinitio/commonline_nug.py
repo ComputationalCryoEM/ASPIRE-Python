@@ -757,17 +757,17 @@ class CommonlineNUG(Orient3D):
             k = k_idx + 1
             dk = 2 * k + 1
             rk = min(int(rank_Ak[k_idx] * 2) + r_step, dk)
-            tmp = np.copy(X[k_idx])
+            Xk_proj = np.copy(X[k_idx])
 
             for i in range(self.n_img):
                 u, s, v = np.linalg.svd(
-                    tmp[i * dk : (i + 1) * dk, i * dk : (i + 1) * dk]
+                    Xk_proj[i * dk : (i + 1) * dk, i * dk : (i + 1) * dk]
                 )
-                tmp[i * dk : (i + 1) * dk, i * dk : (i + 1) * dk] = (
+                Xk_proj[i * dk : (i + 1) * dk, i * dk : (i + 1) * dk] = (
                     u[:, :rk] @ np.diag(s[:rk]) @ v[:rk]
                 )
 
-            Xproj.append(tmp)
+            Xproj.append(Xk_proj)
 
         return Xproj
 
@@ -1689,7 +1689,7 @@ class _C1ADMM:
         S0, S1 = self.blocks._project_representation_blocks(S0, S1)
 
         # This is the batched equivalent of projecting each 4x4 quaternion block
-        # and storing tmp.T.reshape(16) in each column.
+        # and storing Sq.T.reshape(16) in each column.
         Sq = self.blocks._psd_projection(Sq.T.reshape(self.blocks.n_pairs, 4, 4))
         Sq = Sq.T.reshape(16, self.blocks.n_pairs)
         self.S0, self.S1, self.Sq = S0, S1, Sq
@@ -1728,14 +1728,14 @@ class _C1ADMM:
             for columns, packed_columns in self.fejer.pair_chunks():
                 AIT_yI = self.fejer.fun_AIT_chunk(self.yI[:, columns])
 
-                tmp0 = (
+                fejer_input0 = (
                     -self.X0[:, packed_columns] / self.rho
                     + self.C0[:, packed_columns]
                     - self.S0[:, packed_columns]
                     - AIT_yI[: self.blocks.D0]
                     - AET_yE0[:, packed_columns]
                 )
-                tmp1 = (
+                fejer_input1 = (
                     -self.X1[:, packed_columns] / self.rho
                     + self.C1[:, packed_columns]
                     - self.S1[:, packed_columns]
@@ -1746,7 +1746,9 @@ class _C1ADMM:
                 # This slice shares storage with self.yI; updates below modify it directly.
                 yI_chunk = self.yI[:, columns]
                 yI_chunk += self.fejer.bI / self.rho / self.fejer.Lambda
-                yI_chunk += self.fejer.fun_AI(tmp0, tmp1) / self.fejer.Lambda
+                yI_chunk += (
+                    self.fejer.fun_AI(fejer_input0, fejer_input1) / self.fejer.Lambda
+                )
                 xp.maximum(yI_chunk, 0, out=yI_chunk)
 
     def update_X(self):
@@ -1759,21 +1761,21 @@ class _C1ADMM:
         Z0, Z1, Zq = self.equality.fun_AET(self.yE0, self.yE1, self.yEq)
         AIT_yI0, AIT_yI1 = self._get_AIT_yI()
 
-        tmp = self.S0 + AIT_yI0 + Z0 - self.C0
-        self.X0 = self.X0 + self.mult * self.rho * tmp
-        resX0 = xp.linalg.norm(tmp)
+        residual = self.S0 + AIT_yI0 + Z0 - self.C0
+        self.X0 = self.X0 + self.mult * self.rho * residual
+        resX0 = xp.linalg.norm(residual)
 
-        tmp = self.S1 + AIT_yI1 + Z1 - self.C1
-        self.X1 = self.X1 + self.mult * self.rho * tmp
-        resX1 = xp.linalg.norm(tmp)
+        residual = self.S1 + AIT_yI1 + Z1 - self.C1
+        self.X1 = self.X1 + self.mult * self.rho * residual
+        resX1 = xp.linalg.norm(residual)
 
         # Release the full adjoint after its last use in this iteration.
         self._cached_AIT_yI = None
         del AIT_yI0, AIT_yI1
 
-        tmp = self.Sq + Zq
-        self.Xq = self.Xq + self.mult * self.rho * tmp
-        resXq = xp.linalg.norm(tmp)
+        residual = self.Sq + Zq
+        self.Xq = self.Xq + self.mult * self.rho * residual
+        resXq = xp.linalg.norm(residual)
 
         self.res_X = xp.sqrt(resX0**2 + resX1**2 + resXq**2)
 
@@ -1864,11 +1866,11 @@ class _C1ADMM:
             block0_rows = slice(self.blocks.d0[k_idx], self.blocks.d0[k_idx + 1])
             block1_rows = slice(self.blocks.d1[k_idx], self.blocks.d1[k_idx + 1])
 
-            tmp = self.blocks.mat_block(self.X0[block0_rows], k)
-            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-tmp))
+            X_block = self.blocks.mat_block(self.X0[block0_rows], k)
+            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-X_block))
 
-            tmp = self.blocks.mat_block(self.X1[block1_rows], k + 1)
-            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-tmp))
+            X_block = self.blocks.mat_block(self.X1[block1_rows], k + 1)
+            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-X_block))
 
         res_psdX /= 1 + xp.linalg.norm(self.X0) + xp.linalg.norm(self.X1)
 
@@ -2059,16 +2061,16 @@ class _SymmetricADMM:
             block1_rows = slice(self.blocks.d1[k_idx], self.blocks.d1[k_idx + 1])
             permutation = self.P[k_idx]
 
-            tmp = self.blocks.transform_back_block(
+            slack_blocks = self.blocks.transform_back_block(
                 Sd0[:, block0_rows],
                 Sd1[:, block1_rows],
                 k,
                 permutation,
             )
-            tmp = self.blocks._psd_projection(tmp)
+            slack_blocks = self.blocks._psd_projection(slack_blocks)
 
             Sd0[:, block0_rows], Sd1[:, block1_rows] = self.blocks.transform_block(
-                tmp, k, permutation
+                slack_blocks, k, permutation
             )
 
         Sd0 = Sd0.T
@@ -2151,26 +2153,26 @@ class _SymmetricADMM:
         """
         Z0, Z1, Zd0, Zd1, Zq = self.equality.fun_AET(self.yE, self.yEq)
         AIT_yI0, AIT_yI1 = self._get_AIT_yI()
-        tmp = self.S0 + Z0 + AIT_yI0 - self.C0
-        self.X0 = self.X0 + self.mult * self.rho * tmp
-        resX0 = xp.linalg.norm(tmp)
-        tmp = self.S1 + Z1 + AIT_yI1 - self.C1
-        self.X1 = self.X1 + self.mult * self.rho * tmp
-        resX1 = xp.linalg.norm(tmp)
+        residual = self.S0 + Z0 + AIT_yI0 - self.C0
+        self.X0 = self.X0 + self.mult * self.rho * residual
+        resX0 = xp.linalg.norm(residual)
+        residual = self.S1 + Z1 + AIT_yI1 - self.C1
+        self.X1 = self.X1 + self.mult * self.rho * residual
+        resX1 = xp.linalg.norm(residual)
 
         # Release the full adjoint after its last use in this iteration.
         self._cached_AIT_yI = None
         del AIT_yI0, AIT_yI1
 
-        tmp = self.Sd0 + Zd0
-        self.Xd0 = self.Xd0 + self.mult * self.rho * tmp
-        resXd0 = xp.linalg.norm(tmp)
-        tmp = self.Sd1 + Zd1
-        self.Xd1 = self.Xd1 + self.mult * self.rho * tmp
-        resXd1 = xp.linalg.norm(tmp)
-        tmp = self.Sq + Zq
-        self.Xq = self.Xq + self.mult * self.rho * tmp
-        resXq = xp.linalg.norm(tmp)
+        residual = self.Sd0 + Zd0
+        self.Xd0 = self.Xd0 + self.mult * self.rho * residual
+        resXd0 = xp.linalg.norm(residual)
+        residual = self.Sd1 + Zd1
+        self.Xd1 = self.Xd1 + self.mult * self.rho * residual
+        resXd1 = xp.linalg.norm(residual)
+        residual = self.Sq + Zq
+        self.Xq = self.Xq + self.mult * self.rho * residual
+        resXq = xp.linalg.norm(residual)
         self.res_X = xp.sqrt(resX0**2 + resX1**2 + resXd0**2 + resXd1**2 + resXq**2)
 
     def update_rho(self):
@@ -2258,11 +2260,11 @@ class _SymmetricADMM:
             block0_rows = slice(self.blocks.d0[k_idx], self.blocks.d0[k_idx + 1])
             block1_rows = slice(self.blocks.d1[k_idx], self.blocks.d1[k_idx + 1])
 
-            tmp = self.blocks.mat_block(self.X0[block0_rows], k)
-            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-tmp))
+            X_block = self.blocks.mat_block(self.X0[block0_rows], k)
+            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-X_block))
 
-            tmp = self.blocks.mat_block(self.X1[block1_rows], k + 1)
-            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-tmp))
+            X_block = self.blocks.mat_block(self.X1[block1_rows], k + 1)
+            res_psdX += xp.linalg.norm(self.blocks._psd_projection(-X_block))
 
         res_psdX = res_psdX / (1 + xp.linalg.norm(self.X0) + xp.linalg.norm(self.X1))
 
@@ -2272,21 +2274,21 @@ class _SymmetricADMM:
             block0_rows = slice(self.blocks.d0[k_idx], self.blocks.d0[k_idx + 1])
             block1_rows = slice(self.blocks.d1[k_idx], self.blocks.d1[k_idx + 1])
 
-            tmp = self.blocks.transform_back_block(
+            diag_blocks = self.blocks.transform_back_block(
                 self.Xd0[block0_rows].T,
                 self.Xd1[block1_rows].T,
                 k,
                 self.P[k_idx],
             )
             res_psdD += xp.linalg.norm(
-                self.blocks._psd_projection(-tmp), axis=(-2, -1)
+                self.blocks._psd_projection(-diag_blocks), axis=(-2, -1)
             ).sum()
         res_psdD = res_psdD / (1 + xp.linalg.norm(self.Xd0) + xp.linalg.norm(self.Xd1))
 
         res_psdQ = 0
         for pair_idx in range(self.blocks.n_pairs):
-            tmp = self.Xq[:, pair_idx].reshape(4, 4).T
-            res_psdQ += xp.linalg.norm(self.blocks._psd_projection(-tmp))
+            quat_block = self.Xq[:, pair_idx].reshape(4, 4).T
+            res_psdQ += xp.linalg.norm(self.blocks._psd_projection(-quat_block))
         res_psdQ = res_psdQ / (1 + xp.linalg.norm(self.Xq))
 
         normS = xp.sqrt(
@@ -2602,12 +2604,12 @@ class _SymmetricEqualityConstraints:
             block0_rows = slice(self.blocks.d0[k_idx], self.blocks.d0[k_idx + 1])
             block1_rows = slice(self.blocks.d1[k_idx], self.blocks.d1[k_idx + 1])
 
-            Ztmp = self.AE[k_idx].T @ yE[self._constraint_rows(k_idx)]
+            Zk = self.AE[k_idx].T @ yE[self._constraint_rows(k_idx)]
 
-            Z0[block0_rows, self.blocks.idx_diag] = Ztmp[:size0]
-            Z1[block1_rows, self.blocks.idx_diag] = Ztmp[size0 : size0 + size1]
-            Zd0[block0_rows] = Ztmp[size0 + size1 : 2 * size0 + size1]
-            Zd1[block1_rows] = Ztmp[2 * size0 + size1 : 2 * size0 + 2 * size1]
+            Z0[block0_rows, self.blocks.idx_diag] = Zk[:size0]
+            Z1[block1_rows, self.blocks.idx_diag] = Zk[size0 : size0 + size1]
+            Zd0[block0_rows] = Zk[size0 + size1 : 2 * size0 + size1]
+            Zd1[block1_rows] = Zk[2 * size0 + size1 : 2 * size0 + 2 * size1]
 
         # Place the quaternion adjoint contributions in distinct-pair columns.
         Zq0, Zq1, Zq = self.quaternions.fun_AET(yEq)
@@ -3258,10 +3260,10 @@ class _RepresentationBlocks:
 
         :return: Symmetric block matrix with shape (N * sz, N * sz).
         """
-        tmp = vecA.T.reshape(self.n_packed, sz, sz)
+        pair_blocks = vecA.T.reshape(self.n_packed, sz, sz)
         AA = xp.zeros((self.n_img**2, sz, sz), dtype=vecA.dtype)
-        AA[self.IDX_upper] = tmp
-        AA[self.IDX_lower] = tmp[self.idx_offdiag].transpose(0, 2, 1)
+        AA[self.IDX_upper] = pair_blocks
+        AA[self.IDX_lower] = pair_blocks[self.idx_offdiag].transpose(0, 2, 1)
         return (
             AA.reshape(self.n_img, self.n_img, sz, sz).transpose(0, 2, 1, 3)
         ).reshape(self.n_img * sz, self.n_img * sz)
