@@ -1001,7 +1001,7 @@ class CommonlineNUG(Orient3D):
         # Combine the synchronized sine and cosine factors to recover beta.
         # The eigenvector sign ambiguity corresponds to the global
         # beta <-> pi - beta ambiguity described in the paper.
-        beta = np.arctan(b1 / b2) % np.pi
+        beta = np.arctan2(b1, b2) % np.pi
         return beta
 
     def _find_alpha(self, X1):
