@@ -44,7 +44,7 @@ class CommonlineNUG(Orient3D):
         mult=1.5,
         S2_grid=441,
         Nstep_yI=10,
-        c1_pair_batch_size=1024,
+        pair_batch_size=1024,
         pr_iters=None,
         verbose=True,
         rng=None,
@@ -86,8 +86,9 @@ class CommonlineNUG(Orient3D):
         :param S2_grid: Number of sphere samples used to discretize SO(3). Default is 441.
         :param Nstep_yI: Number of inequality-multiplier updates per ADMM iteration.
             Default is 10.
-        :param c1_pair_batch_size: Number of distinct image-pair columns processed per
-            C1 Fejer operation. Default is 1024.
+        :param pair_batch_size: Maximum number of image pairs per Fejer batch.
+            C1 batches distinct pairs. Symmetric problems also include self-pairs.
+            Default is 1024.
         :param pr_iters: Number of proximal-refinement iterations for nontrivial
             cyclic and dihedral symmetry groups. If None, do not perform proximal
             refinement. Supplying a value for an asymmetric C1 problem raises a
@@ -120,9 +121,9 @@ class CommonlineNUG(Orient3D):
         self.Nstep_yI = Nstep_yI
         self.verbose = verbose
 
-        if c1_pair_batch_size <= 0:
-            raise ValueError("c1_pair_batch_size must be positive")
-        self.c1_pair_batch_size = c1_pair_batch_size
+        if pair_batch_size <= 0:
+            raise ValueError("pair_batch_size must be positive")
+        self.pair_batch_size = pair_batch_size
 
         # Handle symmetry.
         # Get from source if not provided. Warn on mismatch if provided.
@@ -515,7 +516,7 @@ class CommonlineNUG(Orient3D):
             W0=W0,
             W1=W1,
             blocks=blocks,
-            pair_batch_size=self.c1_pair_batch_size,
+            pair_batch_size=self.pair_batch_size,
             is_asymmetric=self.n_sym == 1,
         )
 
@@ -1720,8 +1721,7 @@ class _C1ADMM:
         AET_yE0, AET_yE1, _ = self.equality.fun_AET(self.yE0, self.yE1, self.yEq)
 
         for _ in range(self.Nstep_yI):
-            for columns in self.fejer.pair_chunks():
-                packed_columns = self.blocks.idx_offdiag[columns]
+            for columns, packed_columns in self.fejer.pair_chunks():
                 AIT_yI = self.fejer.fun_AIT_chunk(self.yI[:, columns])
 
                 tmp0 = (
@@ -2092,7 +2092,7 @@ class _SymmetricADMM:
         Each multiplier corresponds to one SO(3) grid point and one
         upper-triangular image pair, including self-pairs.
 
-        Replaces yI using the current solver state and penalty parameter.
+        Update yI in place, one batch of packed image pairs at a time.
         """
         Z0, Z1 = self.equality.fun_AET(self.yE, self.yEq)[:2]
 
@@ -2104,10 +2104,21 @@ class _SymmetricADMM:
         dual_offset = self.fejer.bI / self.rho / self.fejer.Lambda
 
         for _ in range(self.Nstep_yI):
-            AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
-            AI_residual = self.fejer.fun_AI(fixed0 - AIT_yI0, fixed1 - AIT_yI1)
-            self.yI = self.yI + dual_offset + AI_residual / self.fejer.Lambda
-            self.yI = xp.maximum(self.yI, 0)
+            for columns, _packed_columns in self.fejer.pair_chunks():
+                # Symmetric yI and the representation blocks share packed pair order.
+                yI_chunk = self.yI[:, columns]
+                AIT_yI = self.fejer.fun_AIT_chunk(yI_chunk, pair_slice=columns)
+
+                AI_residual = self.fejer.fun_AI(
+                    fixed0[:, columns] - AIT_yI[: self.blocks.D0],
+                    fixed1[:, columns] - AIT_yI[self.blocks.D0 :],
+                    pair_slice=columns,
+                )
+
+                # yI_chunk is a view, so these updates write back to self.yI.
+                yI_chunk += dual_offset
+                yI_chunk += AI_residual / self.fejer.Lambda
+                xp.maximum(yI_chunk, 0, out=yI_chunk)
 
     def update_X(self):
         """
@@ -2759,7 +2770,7 @@ class _FejerConstraints:
         :param W1: Second representation weights; degree-k entries have
             shape (G, k+1, k+1).
         :param blocks: Fixed representation layout.
-        :param pair_batch_size: Number of distinct image pairs per C1 batch.
+        :param pair_batch_size: Maximum number of image pair columns per batch.
         :param is_asymmetric: Whether to use the asymmetric C1 formulation.
         """
         self.idx_diag = blocks.idx_diag
@@ -2844,71 +2855,116 @@ class _FejerConstraints:
 
     def pair_chunks(self):
         """
-        Yield distinct-pair column slices for bounded C1 GPU operations.
-        """
-        n_pairs = self.idx_offdiag.size
-        for start in range(0, n_pairs, self.pair_batch_size):
-            yield slice(start, min(start + self.pair_batch_size, n_pairs))
+        Yield the yI columns and matching packed representation columns for each batch.
 
-    def fun_AI(self, X0, X1):
+        C1 stores only distinct pairs in yI. The symmetric solver stores all
+        packed pairs in yI, in the same order as the representation blocks.
         """
-        Evaluate AI on the two representation blocks.
+        n_columns = self.idx_offdiag.size if self.is_asymmetric else self.n_packed
 
-        C1 inputs contain one chunk of distinct pair columns. Symmetric inputs
-        contain all packed pairs. The output has one row per SO(3) grid point
-        and one column per input image pair.
+        for start in range(0, n_columns, self.pair_batch_size):
+            columns = slice(start, min(start + self.pair_batch_size, n_columns))
+            packed_columns = (
+                self.idx_offdiag[columns] if self.is_asymmetric else columns
+            )
+            yield columns, packed_columns
+
+    def _diagonal_columns(self, pair_slice):
+        """
+        Return self-pair column indices relative to the given packed slice.
+        """
+        if pair_slice is None:
+            return self.idx_diag
+
+        # Column zero of the batch corresponds to start in the full packed array.
+        start, stop = pair_slice.start, pair_slice.stop
+        diag = self.idx_diag
+        return diag[(diag >= start) & (diag < stop)] - start
+
+    def fun_AI(self, X0, X1, pair_slice=None):
+        """
+        Evaluate the Fejer inequality operator on image-pair columns.
+
+        :param X0: First representation block for the selected image pairs.
+        :param X1: Second representation block for the same image pairs.
+        :param pair_slice: For a symmetric chunk, the contiguous slice of the
+            full packed array from which X0 and X1 were taken. Omit when
+            passing all symmetric pairs or a C1 chunk of distinct pairs.
+
+        :return: One row per SO(3) grid point and one column per input pair.
         """
         X01 = xp.concatenate((X0, X1), axis=0)
+
+        # Apply the distinct-pair operator to every column in this batch.
+        # For C1, all columns are distinct pairs, so this gives the final result.
         z = self.AI_mat_offdiag @ X01
+
         if not self.is_asymmetric:
-            # The symmetric solver passes all packed pairs, including self-pairs.
-            z[:, self.idx_diag] = self.AI_mat_diag @ X01[:, self.idx_diag]
+            # Replace the self-pair columns using their positions in this batch.
+            diag = self._diagonal_columns(pair_slice)
+            z[:, diag] = self.AI_mat_diag @ X01[:, diag]
+
         return z
 
-    def fun_AIT_chunk(self, yI_chunk):
+    def fun_AIT_chunk(self, yI_chunk, pair_slice=None):
         """
-        Apply the distinct-pair Fejer adjoint to a C1 chunk.
+        Apply the Fejer adjoint to one batch of inequality multipliers.
+
+        :param yI_chunk: Multiplier values with one column per image pair.
+        :param pair_slice: Packed column slice for a symmetric batch. Omit
+            for C1 or when passing all symmetric pairs.
+
+        :return: Adjoint values for the input pairs, with the two
+            representation blocks stacked vertically.
         """
-        return self.AI_mat_offdiag.T @ yI_chunk
+        Z = self.AI_mat_offdiag.T @ yI_chunk
+
+        if not self.is_asymmetric:
+            # Replace the self-pair columns using their positions in this batch.
+            diag = self._diagonal_columns(pair_slice)
+            Z[:, diag] = self.AI_mat_diag.T @ yI_chunk[:, diag]
+
+        return Z
 
     def fun_AIT(self, yI):
         """
-        Apply the adjoint of AI to inequality multipliers.
+        Apply the adjoint of AI to the full set of inequality multipliers.
 
-        Return the two representation blocks in packed image-pair order. The
-        self-pair columns are zero for C1.
+        :param yI: Inequality multipliers for distinct pairs (C1) or all
+            packed pairs (symmetric).
+
+        :return: Two representation blocks in packed pair order. For C1,
+            the self-pair columns are zero.
         """
-        if self.is_asymmetric:
-            # C1 keeps the chunked calculation to limit GPU memory use.
-            Z = xp.zeros(
-                (self.AI_mat_offdiag.shape[1], self.n_packed), dtype=np.float64
+        # C1 has no self-pair multipliers, so those output columns stay zero.
+        Z = xp.zeros((self.AI_mat_offdiag.shape[1], self.n_packed), dtype=np.float64)
+        for columns, packed_columns in self.pair_chunks():
+            Z[:, packed_columns] = self.fun_AIT_chunk(
+                yI[:, columns], pair_slice=columns
             )
-            for columns in self.pair_chunks():
-                packed_columns = self.idx_offdiag[columns]
-                Z[:, packed_columns] = self.fun_AIT_chunk(yI[:, columns])
-        else:
-            # Apply the distinct-pair adjoint to all columns, then correct self-pairs.
-            Z = self.AI_mat_offdiag.T @ yI
-            Z[:, self.idx_diag] = self.AI_mat_diag.T @ yI[:, self.idx_diag]
 
         return Z[: self.D0], Z[self.D0 :]
 
     def residual_norm(self, X0, X1):
         """
-        Compute the norm of the positive Fejer inequality residual in chunks.
-        This avoids storing a residual over the full Fejer grid.
-        """
-        if not self.is_asymmetric:
-            return xp.linalg.norm(xp.maximum(self.bI - self.fun_AI(X0, X1), 0))
+        Compute the norm of the Fejer constraint violations.
 
+        Process image pairs in batches. Each batch includes all SO(3) grid
+        points for its selected pairs.
+
+        :param X0: First representation block in packed image-pair order.
+        :param X1: Second representation block in packed image-pair order.
+
+        :return: Frobenius norm of the positive part of bI - AI(X0, X1).
+        """
         squared_norm = xp.zeros((), dtype=np.float64)
-        for columns in self.pair_chunks():
-            packed_columns = self.idx_offdiag[columns]
+        for columns, packed_columns in self.pair_chunks():
             residual = xp.maximum(
                 self.bI
                 - self.fun_AI(
                     X0[:, packed_columns],
                     X1[:, packed_columns],
+                    pair_slice=columns,
                 ),
                 0,
             )

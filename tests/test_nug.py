@@ -274,26 +274,32 @@ def test_c1_admm_pair_batching():
     estimator.perform_admm()
 
 
-def test_c1_admm_batching_matches_one_chunk():
+@pytest.mark.parametrize("symmetry_group", ["C1", "C3"])
+def test_admm_batching_matches_one_chunk(symmetry_group):
     """
-    Check that C1 pair batching preserves the ADMM result.
+    Check that processing image pairs in batches preserves the ADMM result.
     """
-    vol = emdb_2660().astype(np.float64).downsample(16)
+    if symmetry_group == "C1":
+        vol = emdb_2660().astype(np.float64).downsample(16)
+    else:
+        vol = CnSymmetricVolume(
+            L=16, order=3, C=1, K=100, dtype=np.float64, rng=SEED
+        ).generate()
     src = Simulation(n=5, vols=vol, offsets=0, rng=SEED).cache()
 
-    # n=5 corresponds to 10 image pairs. So batch_size=3 runs in chunks
-    # and batch_size=10 is a single chunk.
+    # Five images give 10 distinct pairs, or 15 pairs including self-pairs.
+    # A batch size of 4 splits either case; 15 fits all pairs in one batch.
     results = []
-    for batch_size in (3, 10):
+    for batch_size in (4, 15):
         estimator = CommonlineNUG(
             src,
-            Lmax=2,
+            Lmax=3,
             T=5,
             S2_grid=50,
             max_shift=0,
             max_iter=5,
-            Nstep_yI=1,
-            c1_pair_batch_size=batch_size,
+            Nstep_yI=2,
+            pair_batch_size=batch_size,
             pr_iters=None,
             verbose=False,
             rng=SEED,
@@ -302,7 +308,7 @@ def test_c1_admm_batching_matches_one_chunk():
         estimator.perform_admm()
         results.append(estimator.X_est)
 
-    for k in range(2):
+    for k in range(3):
         np.testing.assert_allclose(results[0][k], results[1][k], rtol=1e-10, atol=1e-10)
 
 
@@ -480,27 +486,44 @@ def test_symmetric_equality_adjoint():
 
 @pytest.mark.parametrize("is_asymmetric", [True, False])
 def test_fejer_adjoint(is_asymmetric):
-    """Check <AI(X), y> = <X, AI.T(y)> for Fejér constraints."""
+    """
+    Check the Fejer adjoint identity and the batched residual norm.
+    """
     blocks = _RepresentationBlocks(n_img=10, Lmax=12)
     rng = np.random.default_rng(SEED)
 
+    # Build the Fejer operator with random weights for five grid points at each degree.
     W0 = [rng.normal(size=(5, k, k)) for k in range(1, blocks.Lmax + 1)]
     W1 = [rng.normal(size=(5, k + 1, k + 1)) for k in range(1, blocks.Lmax + 1)]
     fejer = _FejerConstraints(
         W0, W1, blocks, pair_batch_size=20, is_asymmetric=is_asymmetric
     )
 
+    # Each column of X0 and X1 represents one packed image pair, including self-pairs.
     X0 = xp.asarray(rng.normal(size=(blocks.D0, blocks.n_packed)))
     X1 = xp.asarray(rng.normal(size=(blocks.D1, blocks.n_packed)))
 
+    # Evaluate all constraints at once. C1 uses only distinct pairs.
+    # The symmetric case also includes self-pairs.
     if is_asymmetric:
         z = fejer.fun_AI(X0[:, blocks.idx_offdiag], X1[:, blocks.idx_offdiag])
     else:
         z = fejer.fun_AI(X0, X1)
 
+    # Compare the norm computed in batches with the norm computed all at once.
+    expected_norm = xp.linalg.norm(xp.maximum(fejer.bI - z, 0))
+    np.testing.assert_allclose(
+        xp.asnumpy(fejer.residual_norm(X0, X1)),
+        xp.asnumpy(expected_norm),
+    )
+
+    # Use one random multiplier per constraint. The adjoint maps these
+    # multipliers back to the two packed representation blocks.
     y = xp.asarray(rng.normal(size=z.shape))
     Z0, Z1 = fejer.fun_AIT(y)
 
+    # Check <AI(X), y> = <X, AI.T(y)>. Since X has two blocks,
+    # its inner product on the right is the sum of their inner products.
     left = xp.vdot(z, y)
     right = xp.vdot(X0, Z0) + xp.vdot(X1, Z1)
     np.testing.assert_allclose(xp.asnumpy(left), xp.asnumpy(right))
