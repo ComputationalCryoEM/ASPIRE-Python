@@ -1609,6 +1609,7 @@ class _C1ADMM:
 
         # Initialize the constraint multipliers.
         self.yI = xp.zeros((self.Ngrid, self.blocks.n_pairs), dtype=np.float64)
+        self._cached_AIT_yI = None
         self.yE0 = xp.zeros(equality.bE0.shape, dtype=np.float64)
         self.yE1 = xp.zeros(equality.bE1.shape, dtype=np.float64)
         self.yEq = xp.zeros(equality.bEq.shape, dtype=np.float64)
@@ -1663,7 +1664,7 @@ class _C1ADMM:
         the representation PSD projections.
         """
         Z0, Z1, Zq = self.equality.fun_AET(self.yE0, self.yE1, self.yEq)
-        AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
+        AIT_yI0, AIT_yI1 = self._get_AIT_yI()
 
         S0 = self.C0.copy()
         S0 -= Z0
@@ -1681,8 +1682,8 @@ class _C1ADMM:
         # S1 = C1 - Z1 - AIT_yI1 - X1 / rho
         Sq = -Zq - self.Xq / self.rho
 
-        # These full size adjoint and equality arrays are no longer needed during
-        # the PSD eigendecompositions. Release them for the eigensolver workspace.
+        # Free the full adjoint and equality arrays before the PSD projections.
+        self._cached_AIT_yI = None
         del Z0, Z1, AIT_yI0, AIT_yI1
 
         S0, S1 = self.blocks._project_representation_blocks(S0, S1)
@@ -1700,7 +1701,7 @@ class _C1ADMM:
         Replaces yE0, yE1, and yEq using the current representation arrays,
         slacks, inequality multipliers, and penalty parameter.
         """
-        AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
+        AIT_yI0, AIT_yI1 = self._get_AIT_yI()
         z0, z1, zq = self.equality.fun_AE(
             -self.X0 / self.rho + self.C0 - self.S0 - AIT_yI0,
             -self.X1 / self.rho + self.C1 - self.S1 - AIT_yI1,
@@ -1718,6 +1719,9 @@ class _C1ADMM:
 
         Modifies yI in place to limit temporary GPU allocations.
         """
+        # This update changes yI in place, so discard its saved adjoint.
+        self._cached_AIT_yI = None
+
         AET_yE0, AET_yE1, _ = self.equality.fun_AET(self.yE0, self.yE1, self.yEq)
 
         for _ in range(self.Nstep_yI):
@@ -1753,7 +1757,7 @@ class _C1ADMM:
         residual in res_X.
         """
         Z0, Z1, Zq = self.equality.fun_AET(self.yE0, self.yE1, self.yEq)
-        AIT_yI0, AIT_yI1 = self.fejer.fun_AIT(self.yI)
+        AIT_yI0, AIT_yI1 = self._get_AIT_yI()
 
         tmp = self.S0 + AIT_yI0 + Z0 - self.C0
         self.X0 = self.X0 + self.mult * self.rho * tmp
@@ -1762,6 +1766,10 @@ class _C1ADMM:
         tmp = self.S1 + AIT_yI1 + Z1 - self.C1
         self.X1 = self.X1 + self.mult * self.rho * tmp
         resX1 = xp.linalg.norm(tmp)
+
+        # Release the full adjoint after its last use in this iteration.
+        self._cached_AIT_yI = None
+        del AIT_yI0, AIT_yI1
 
         tmp = self.Sq + Zq
         self.Xq = self.Xq + self.mult * self.rho * tmp
@@ -1795,6 +1803,14 @@ class _C1ADMM:
             self.rho = self.rho * self.factor
         if d_resnorm < self.ratio * p_resnorm:
             self.rho = self.rho / self.factor
+
+    def _get_AIT_yI(self):
+        """
+        Return the Fejer adjoint for the current inequality multipliers.
+        """
+        if self._cached_AIT_yI is None:
+            self._cached_AIT_yI = self.fejer.fun_AIT(self.yI)
+        return self._cached_AIT_yI
 
     # ----------------------------- Optional iteration logging ------------------------------
 
@@ -2001,7 +2017,6 @@ class _SymmetricADMM:
                     self.update_yI()
 
             self.update_X()
-            self._cached_AIT_yI = None
             if t % 100 == 0:
                 self.print_updates()
             self.update_rho()
@@ -2142,6 +2157,11 @@ class _SymmetricADMM:
         tmp = self.S1 + Z1 + AIT_yI1 - self.C1
         self.X1 = self.X1 + self.mult * self.rho * tmp
         resX1 = xp.linalg.norm(tmp)
+
+        # Release the full adjoint after its last use in this iteration.
+        self._cached_AIT_yI = None
+        del AIT_yI0, AIT_yI1
+
         tmp = self.Sd0 + Zd0
         self.Xd0 = self.Xd0 + self.mult * self.rho * tmp
         resXd0 = xp.linalg.norm(tmp)
