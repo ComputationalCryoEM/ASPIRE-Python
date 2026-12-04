@@ -290,17 +290,22 @@ class CommonlineNUG(Orient3D):
                     )
                 )
 
-        # Convert complex Wigner coefficients to the real representation basis used by ADMM.
+        # Convert each image-pair block to the real representation basis used by ADMM.
         for k_idx in range(Lmax):
             k = k_idx + 1
+            dk = 2 * k + 1
             T, Tinv = self._complex2real(k)
-            C[k_idx] = np.real(
-                np.kron(np.eye(N, dtype=np.float64), Tinv)
-                @ C[k_idx]
-                @ np.kron(np.eye(N, dtype=np.float64), T)
-            )
 
-        self.C = C
+            # Index both matrices as [image i, image j, block row, block column].
+            blocks = C[k_idx].reshape(N, dk, N, dk).swapaxes(1, 2)
+            C_real = np.zeros_like(blocks, dtype=np.float64)
+
+            for i in range(N):
+                C_real[i] = (Tinv @ blocks[i] @ T).real
+
+            C[k_idx] = C_real.swapaxes(1, 2).reshape(N * dk, N * dk)
+
+        self.C = C        
 
     def _pairwise_loss(self, i, j, alpha_idx, gamma_idx):
         """
@@ -1358,10 +1363,18 @@ class CommonlineNUG(Orient3D):
 
         :return: Representation matrix in the complex Wigner basis.
         """
+        N = self.n_img
+        dk = 2 * degree + 1
         T, Tinv = self._complex2real(degree)
-        identity = np.eye(self.n_img, dtype=np.float64)
 
-        return np.kron(identity, T) @ X @ np.kron(identity, Tinv)
+        # Group the matrix into one block per image pair.
+        blocks = X.reshape(N, dk, N, dk).swapaxes(1, 2)
+        X_complex = np.zeros_like(blocks, dtype=np.complex128)
+
+        for i in range(N):
+            X_complex[i] = T @ blocks[i] @ Tinv
+
+        return X_complex.swapaxes(1, 2).reshape(N * dk, N * dk)
 
     @staticmethod
     def _handedness_matrix(degree):
@@ -1688,8 +1701,7 @@ class _C1ADMM:
 
         S0, S1 = self.blocks._project_representation_blocks(S0, S1)
 
-        # This is the batched equivalent of projecting each 4x4 quaternion block
-        # and storing Sq.T.reshape(16) in each column.
+        # Project each 4-by-4 quaternion block, then pack it back into its column.
         Sq = self.blocks._psd_projection(Sq.T.reshape(self.blocks.n_pairs, 4, 4))
         Sq = Sq.T.reshape(16, self.blocks.n_pairs)
         self.S0, self.S1, self.Sq = S0, S1, Sq
