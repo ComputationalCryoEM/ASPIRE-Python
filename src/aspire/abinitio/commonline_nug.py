@@ -388,12 +388,7 @@ class CommonlineNUG(Orient3D):
             X_est = self.admm_sym_J(self.C, self.verbose)
 
         if self.pr_iters > 0:
-            X_est = self.proximal_refine(
-                X_est,
-                self.pr_weights,
-                self.pr_penalty,
-                self.pr_rank,
-            )
+            X_est = self.proximal_refine(X_est)
 
         self.X_est = X_est
 
@@ -666,14 +661,11 @@ class CommonlineNUG(Orient3D):
     # Proximal Refinement Step #
     ############################
 
-    def proximal_refine(self, X_admm, weight, Penalty, r):
+    def proximal_refine(self, X_admm):
         """
         Refine the relaxed solution by iteratively encouraging lower-rank representation matrices.
 
         :param X_admm: Initial relaxed representation matrices.
-        :param weight: Degree-dependent refinement weights.
-        :param Penalty: Penalty value for each refinement step.
-        :param r: Rank offset for each refinement step.
 
         :return: Refined representation matrices.
         """
@@ -696,13 +688,13 @@ class CommonlineNUG(Orient3D):
         # Proximal refinement step.
         # Repeatedly bias the SDP objective toward the low-rank projection and resolve.
         for step in range(self.pr_iters):
-            X_proj = self._low_rank_projection(current, rank_Ak, r[step])
+            X_proj = self._low_rank_projection(current, rank_Ak, self.pr_rank[step])
 
             for k_idx in range(self.Lmax):
                 CC[k_idx] = (
                     C_base[k_idx]
-                    - Penalty[step]
-                    * weight[k_idx]
+                    - self.pr_penalty[step]
+                    * self.pr_weights[k_idx]
                     * (X_proj[k_idx] + X_proj[k_idx].T)
                     / 2
                 )
