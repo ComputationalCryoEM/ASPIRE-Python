@@ -136,7 +136,7 @@ def test_smoke(volume, symmetry):
         S2_grid=50,
         max_iter=2,
         Nstep_yI=1,
-        pr_iters=None if symmetry == "C1" else 1,
+        pr_iters=0 if symmetry == "C1" else 1,
         verbose=True,
     )
     rots = orient_est.estimate_rotations()
@@ -152,11 +152,9 @@ def test_smoke(volume, symmetry):
     "symmetry,dtype,resolution,offsets,orient_est",
     [
         # Long PR workflow: one accuracy check per solver or recovery path.
-        pytest.param("C1", np.float64, 48, 0, (200, None), marks=pytest.mark.expensive),
-        pytest.param(
-            "C3", np.float32, 49, None, (200, None), marks=pytest.mark.expensive
-        ),
-        pytest.param("D3", np.float64, 49, 0, (200, None), marks=pytest.mark.expensive),
+        pytest.param("C1", np.float64, 48, 0, (200, 0), marks=pytest.mark.expensive),
+        pytest.param("C3", np.float32, 49, None, (200, 0), marks=pytest.mark.expensive),
+        pytest.param("D3", np.float64, 49, 0, (200, 0), marks=pytest.mark.expensive),
         # Manual GPU runs: full ADMM iterations and proximal refinement steps.
         pytest.param("C4", np.float64, 48, 0, (500, 3), marks=pytest.mark.nug),
         pytest.param("D4", np.float64, 48, 0, (500, 5), marks=pytest.mark.nug),
@@ -232,7 +230,7 @@ def test_c1_admm_pair_batching():
         max_shift=0,
         max_iter=2,
         Nstep_yI=1,
-        pr_iters=None,
+        pr_iters=0,
         verbose=False,
     )
 
@@ -266,7 +264,7 @@ def test_admm_batching_matches_one_chunk(symmetry_group):
             max_iter=5,
             Nstep_yI=2,
             pair_batch_size=batch_size,
-            pr_iters=None,
+            pr_iters=0,
             verbose=False,
             rng=SEED,
         )
@@ -379,7 +377,7 @@ def test_symmetry_logging(caplog):
 def test_c1_proximal_refinement_raises(dtype):
     """
     Proximal refinement is only supported for cyclic and dihedral problems.
-    Check we raise when pr_iters are provided.
+    Check we raise for positive pr_iters count.
     """
     vol = emdb_2660().astype(dtype).downsample(16)
     src = Simulation(n=3, vols=vol)

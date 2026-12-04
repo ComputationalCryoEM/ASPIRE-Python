@@ -45,7 +45,7 @@ class CommonlineNUG(Orient3D):
         S2_grid=441,
         Nstep_yI=10,
         pair_batch_size=1024,
-        pr_iters=None,
+        pr_iters=0,
         verbose=True,
         rng=None,
         **kwargs,
@@ -89,10 +89,9 @@ class CommonlineNUG(Orient3D):
         :param pair_batch_size: Maximum number of image pairs per Fejer batch.
             C1 batches distinct pairs. Symmetric problems also include self-pairs.
             Default is 1024.
-        :param pr_iters: Number of proximal-refinement iterations for nontrivial
-            cyclic and dihedral symmetry groups. If None, do not perform proximal
-            refinement. Supplying a value for an asymmetric C1 problem raises a
-            `ValueError`. Default is None.
+        :param pr_iters: Number of proximal-refinement iterations. Must be a
+            nonnegative integer. Zero disables refinement and is the default.
+            Positive values are supported for nontrivial cyclic and dihedral groups.
         :param verbose: Whether to log ADMM and proximal refinement progress.
             Default is True.
         :param rng: Optional RNG or seed for randomized estimator and ADMM steps.
@@ -164,14 +163,17 @@ class CommonlineNUG(Orient3D):
         self.n_sym = len(self.sym_euler)
 
         # Proximal refinement is implemented only for cyclic and dihedral symmetry groups.
-        if self.n_sym == 1 and pr_iters is not None:
+        if not isinstance(pr_iters, (int, np.integer)) or pr_iters < 0:
+            raise ValueError("pr_iters must be a nonnegative integer.")
+
+        if self.n_sym == 1 and pr_iters > 0:
             raise ValueError(
                 "Proximal refinement is not supported for asymmetric (C1) NUG. "
-                "Set pr_iters=None."
+                "Set pr_iters=0."
             )
 
         # Set up proximal refinement terms.
-        if pr_iters is not None:
+        if pr_iters > 0:
             self.pr_weights = 1 / (1 + np.arange(self.Lmax))
             self.pr_penalty = [1] * pr_iters
             self.pr_rank = list(range(pr_iters - 1, -1, -1))  # [pr_iters - 1,..., 0]
@@ -360,8 +362,8 @@ class CommonlineNUG(Orient3D):
         modes = np.arange(-k, k + 1)
 
         # Rows are sampled angles, and columns are Fourier modes from -k to k.
-        exp_alpha_grid1 = np.exp((1j * modes) * alpha_grid[:, None])
-        exp_gamma_grid2 = np.exp((1j * modes) * gamma_grid[:, None])
+        exp_alpha_grid = np.exp((1j * modes) * alpha_grid[:, None])
+        exp_gamma_grid = np.exp((1j * modes) * gamma_grid[:, None])
 
         S = (exp_alpha_grid.T @ F @ exp_gamma_grid).T
         return beta_weights * S / 4 / T**2
@@ -385,7 +387,7 @@ class CommonlineNUG(Orient3D):
         else:
             X_est = self.admm_sym_J(self.C, self.verbose)
 
-        if self.pr_iters is not None:
+        if self.pr_iters > 0:
             X_est = self.proximal_refine(
                 X_est,
                 self.pr_weights,
