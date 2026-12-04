@@ -184,13 +184,14 @@ class CommonlineNUG(Orient3D):
         Construct the full polar Fourier transforms and candidate shift phases.
         """
         pf = self.pf
-        self.pf_full = PolarFT.half_to_full(pf)
+        self.pf_full = xp.asarray(PolarFT.half_to_full(pf))
 
         # Prepare the shift phases for common-line detection
         r_max = self.pf_full.shape[2]
-        self.shifts, self.shift_phases, _ = _generate_shift_phase_and_filter(
+        self.shifts, shift_phases, _ = _generate_shift_phase_and_filter(
             r_max, self.max_shift, self.shift_step, self.dtype
         )
+        self.shift_phases = xp.asarray(shift_phases)
 
     def estimate_rotations(self):
         """
@@ -325,16 +326,16 @@ class CommonlineNUG(Orient3D):
         """
         rays_i = self.pf_full[i, alpha_idx]
         rays_j = self.pf_full[j, gamma_idx]
-        loss_grid = np.empty((len(alpha_idx), len(gamma_idx)), dtype=np.float64)
+        loss_grid = xp.empty((len(alpha_idx), len(gamma_idx)), dtype=np.float64)
 
         for gamma_col, ray_j in enumerate(rays_j):
             shifted_j = self.shift_phases * ray_j
             differences = rays_i[:, None, :] - shifted_j[None, :, :]
-            loss_grid[:, gamma_col] = np.linalg.norm(differences, ord=1, axis=-1).min(
+            loss_grid[:, gamma_col] = xp.linalg.norm(differences, ord=1, axis=-1).min(
                 axis=-1
             )
 
-        return loss_grid
+        return xp.asnumpy(loss_grid)
 
     @staticmethod
     def _pairwise_fourier_coeff(k, F, alpha_grid, gamma_grid, beta_weights):
