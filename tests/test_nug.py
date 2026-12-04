@@ -113,43 +113,8 @@ def orient_est(request, source, offsets):
 #########
 
 
-@pytest.mark.parametrize("Volume", [CnSymmetricVolume, DnSymmetricVolume])
-def test_smoke(dtype, Volume):
-    """
-    Perform quick smoke test since other tests are expensive.
-    This runs through both symmetry cases and the proximal refine
-    code path.
-    """
-    vol = Volume(L=32, order=3, C=1, dtype=dtype, rng=SEED).generate()
-
-    src = Simulation(
-        n=20,
-        vols=vol,
-        offsets=0,
-        amplitudes=1,
-        rng=SEED,
-    ).cache()
-
-    orient_est = CommonlineNUG(
-        src,
-        Lmax=4,
-        T=5,
-        max_iter=10,
-        pr_iters=1,
-        S2_grid=50,
-        max_shift=0,
-        verbose=True,
-    )
-
-    rots = orient_est.estimate_rotations()
-
-    assert rots.shape == (src.n, 3, 3)
-    assert rots.dtype == dtype
-
-
-# Narrow the symmetry parametrization to cover each path only once.
 @pytest.mark.parametrize("symmetry", ["C1", "C3", "D3"], indirect=True)
-def test_dtypes(volume):
+def test_smoke(volume, symmetry):
     """
     Check input/output dtype and internal precision for asymmetric, cyclic,
     and dihedral NUG paths.
@@ -171,11 +136,12 @@ def test_dtypes(volume):
         S2_grid=50,
         max_iter=2,
         Nstep_yI=1,
-        pr_iters=None,
-        verbose=False,
+        pr_iters=None if symmetry == "C1" else 1,
+        verbose=True,
     )
     rots = orient_est.estimate_rotations()
 
+    assert rots.shape == (src.n, 3, 3)
     assert orient_est.dtype == src.dtype
     assert all(Ci.dtype == np.float64 for Ci in orient_est.C)
     assert all(Xi.dtype == np.float64 for Xi in orient_est.X_est)
