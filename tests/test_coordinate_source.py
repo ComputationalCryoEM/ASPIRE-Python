@@ -860,3 +860,88 @@ def test_coordinate_source_pixel_warning(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         _ = CentersCoordinateSource(file_list, particle_size=32, pixel_size=1.0)
         assert "Voxel sizes are not uniform" in caplog.text
+
+
+@pytest.mark.parametrize("flip_y_origin_coord", [False, True])
+def test_coordinate_source_crop_orientation(tmp_path, flip_y_origin_coord):
+    """
+    Check particles are cropped from the expected location and orientation.
+
+    By default (MRC/RELION convention) coordinates index rows of the
+    micrograph array directly.  With `flip_y_origin_coord`, Y is measured
+    from the opposite edge.  In both cases the cropped data is not flipped.
+    """
+    file_list = create_test_rectangular_micrograph_and_star(tmp_path)
+    with mrcfile.open(file_list[0][0]) as mrc:
+        data = mrc.data.copy()
+    H = data.shape[0]
+
+    L = 16
+    r = L // 2
+    src = CentersCoordinateSource(
+        file_list,
+        particle_size=L,
+        pixel_size=2.0,
+        flip_y_origin_coord=flip_y_origin_coord,
+    )
+    imgs = src.images[:].asnumpy()
+
+    # Centers written by `create_test_rectangular_micrograph_and_star`.
+    for img, (x, y) in zip(imgs, [(50, 30), (200, 100)]):
+        y0 = y - r
+        if flip_y_origin_coord:
+            y0 = H - (y0 + L)
+        expected = data[y0 : y0 + L, x - r : x - r + L]
+        np.testing.assert_array_equal(img, expected)
+
+
+@pytest.mark.parametrize("coord_format", ["coord", "star", "box"])
+def test_coordinate_source_bin_multiplier(tmp_path, coord_format):
+    """
+    Check `bin_multiplier` scales binned coordinates for each coordinate style.
+    """
+    # Generate random test data (128x128 "micrograph")
+    data = rng.random((128, 128)).astype(np.float32)
+    mrc_path = tmp_path / "micrograph.mrc"
+    with mrcfile.new(mrc_path) as mrc:
+        mrc.set_data(data)
+        mrc.voxel_size = 1.0
+
+    # Particles centered at (15, 20) with an 8x8 box in a 2x binned micrograph,
+    # should be at (30, 40) in the full micrograph, with a full size box of 16x16.
+    coord_path = tmp_path / f"coordinates.{coord_format}"
+    with open(coord_path, "w") as f:
+        if coord_format == "coord":
+            f.write("15 20\n")
+        elif coord_format == "star":
+            f.write("data_\n\nloop_\n_rlnCoordinateX #1\n_rlnCoordinateY #2\n")
+            f.write("15.0 20.0\n")
+        else:
+            f.write("11 16 8 8\n")
+
+    if coord_format == "box":
+        src = BoxesCoordinateSource(
+            [(mrc_path, coord_path)], pixel_size=1.0, bin_multiplier=2
+        )
+    else:
+        src = CentersCoordinateSource(
+            [(mrc_path, coord_path)], pixel_size=1.0, particle_size=16, bin_multiplier=2
+        )
+
+    assert src.particles[0][1] == [
+        22,
+        32,
+        16,
+        16,
+    ], "Returned box has incorrect dimensions"
+    # Check source cropped particle contents against manual crop.
+    np.testing.assert_array_equal(src.images[0].asnumpy()[0], data[32:48, 22:38])
+
+
+@pytest.mark.parametrize("bin_multiplier", [0, -2, 1.5, 2.0, True])
+def test_coordinate_source_bin_multiplier_check(bin_multiplier):
+    """Reject bogus bin values."""
+    with pytest.raises(ValueError, match="must be a positive integer"):
+        _ = CentersCoordinateSource(
+            [], pixel_size=1.0, particle_size=16, bin_multiplier=bin_multiplier
+        )
