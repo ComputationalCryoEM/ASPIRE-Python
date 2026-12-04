@@ -305,7 +305,7 @@ class CommonlineNUG(Orient3D):
 
             C[k_idx] = C_real.swapaxes(1, 2).reshape(N * dk, N * dk)
 
-        self.C = C        
+        self.C = C
 
     def _pairwise_loss(self, i, j, alpha_idx, gamma_idx):
         """
