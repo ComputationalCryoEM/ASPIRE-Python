@@ -355,18 +355,13 @@ class CommonlineNUG(Orient3D):
 
         :return: Complex coefficient matrix of shape (2*k+1, 2*k+1).
         """
-        dk = 2 * k + 1
-
         # Quadrature resolution: each angular grid contains 2*T samples.
         T = len(alpha_grid) // 2
+        modes = np.arange(-k, k + 1)
 
-        exp_alpha_grid = np.zeros((2 * T, dk), dtype=np.complex128)
-        for m in range(-k, k + 1):
-            exp_alpha_grid[:, m + k] = np.exp(1j * m * alpha_grid)
-
-        exp_gamma_grid = np.zeros((2 * T, dk), dtype=np.complex128)
-        for m in range(-k, k + 1):
-            exp_gamma_grid[:, m + k] = np.exp(1j * m * gamma_grid)
+        # Rows are sampled angles, and columns are Fourier modes from -k to k.
+        exp_alpha_grid1 = np.exp((1j * modes) * alpha_grid[:, None])
+        exp_gamma_grid2 = np.exp((1j * modes) * gamma_grid[:, None])
 
         S = (exp_alpha_grid.T @ F @ exp_gamma_grid).T
         return beta_weights * S / 4 / T**2
