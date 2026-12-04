@@ -224,7 +224,7 @@ class CommonlineNUG(Orient3D):
 
         # Quadrature grid used to sample the pairwise loss over SO(3) Euler angles.
         alpha_grid = np.arange(2 * T, dtype=np.float64) * np.pi / T
-        beta_grid = (2 * np.arange(2 * T, dtype=np.float64) + 1) * np.pi / 4 / T
+        beta_grid = np.arange(1, 4 * T, 2, dtype=np.float64) * np.pi / 4 / T
         gamma_grid = np.arange(2 * T, dtype=np.float64) * np.pi / T
 
         # Map the sampled angles to polar Fourier ray indices once for all image pairs.
