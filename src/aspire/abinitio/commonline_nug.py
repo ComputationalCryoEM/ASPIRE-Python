@@ -1282,25 +1282,30 @@ class CommonlineNUG(Orient3D):
         :return: Complex pairwise phase measurement whose real and imaginary
           components are obtained from the two least-squares fits.
         """
-        A = np.array(
-            [
-                [np.vdot(W1 + W4, W1 + W4), np.vdot(W1 + W4, W2 + W3)],
-                [np.vdot(W2 + W3, W1 + W4), np.vdot(W2 + W3, W2 + W3)],
-            ]
-        )
-        B = np.array([np.vdot(W1 + W4, Br), np.vdot(W2 + W3, Br)])
-        a, _ = np.linalg.lstsq(A, B, rcond=None)[0]
+        dtype = W1.dtype
+        A = np.zeros((2, 2), dtype=dtype)
+        B = np.zeros(2, dtype=dtype)
+        components = np.zeros(2, dtype=dtype)
 
-        A = np.array(
-            [
-                [np.vdot(W1 - W4, W1 - W4), np.vdot(W1 - W4, W3 - W2)],
-                [np.vdot(W1 - W4, W3 - W2), np.vdot(W3 - W2, W3 - W2)],
-            ]
-        )
-        B = np.array([np.vdot(W1 - W4, Bi), np.vdot(W3 - W2, Bi)])
-        b, _ = np.linalg.lstsq(A, B, rcond=None)[0]
+        # Fit the real and imaginary components of the pairwise phase.
+        for i, (first, second, target) in enumerate(
+            (
+                (W1 + W4, W2 + W3, Br),
+                (W1 - W4, W3 - W2, Bi),
+            )
+        ):
+            A[0, 0] = np.vdot(first, first)
+            A[0, 1] = np.vdot(first, second)
+            A[1, 0] = np.vdot(second, first)
+            A[1, 1] = np.vdot(second, second)
 
-        return a + 1j * b
+            B[0] = np.vdot(first, target)
+            B[1] = np.vdot(second, target)
+
+            coefficients = np.linalg.lstsq(A, B, rcond=None)[0]
+            components[i] = coefficients[0]
+
+        return components[0] + 1j * components[1]
 
     def _dihedral_gamma_pair(self, wi, wj, DXijD, Jk, degree):
         """
