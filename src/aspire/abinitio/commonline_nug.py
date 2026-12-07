@@ -2739,17 +2739,18 @@ class _QuaternionConstraints:
 
         # Columns 16:21 map the low-degree X0/X1 entries into the quaternion
         # convex-hull constraint Xq = I/4 - linear(X^(1)).
-        extra = 0.25 * np.array(
+        # Columns follow the packed order [X0_00, X1_00, X1_01, X1_10, X1_11].
+        AEq[:16, 16:] = 0.25 * np.array(
             [
                 [-1, 1, 0, 0, 1],
                 [0, 0, 0, 0, 0],
-                [0, 0, 1, -1, 0],
+                [0, 0, -1, 1, 0],
                 [0, 0, 0, 0, 0],
                 [0, 0, 0, 0, 0],
                 [1, 1, 0, 0, -1],
                 [0, 0, 0, 0, 0],
                 [0, 0, 1, 1, 0],
-                [0, 0, 1, -1, 0],
+                [0, 0, -1, 1, 0],
                 [0, 0, 0, 0, 0],
                 [-1, -1, 0, 0, -1],
                 [0, 0, 0, 0, 0],
@@ -2760,11 +2761,6 @@ class _QuaternionConstraints:
             ],
             dtype=np.float64,
         )
-
-        # `extra` uses the original column-wise order
-        # [X0_00, X1_00, X1_10, X1_01, X1_11].
-        # Swap the two off-diagonal columns to match row-wise packing of X1.
-        AEq[:16, 16:] = extra[:, [0, 1, 3, 2, 4]]
 
         # Last row: redundant trace/sum constraint
         AEq[16, [0, 5, 10, 15]] = 1
