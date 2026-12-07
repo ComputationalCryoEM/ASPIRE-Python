@@ -2,7 +2,7 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import factorial
+from scipy.special import comb
 
 from aspire.abinitio import Orient3D
 from aspire.abinitio.sync_voting import _syncrotations
@@ -1428,29 +1428,27 @@ class CommonlineNUG(Orient3D):
         :return: Wigner small-d matrices with shape
             (n_rotations, 2 * k + 1, 2 * k + 1).
         """
-        # compute Wigner small d matrix
         d = np.zeros((len(beta), 2 * k + 1, 2 * k + 1), dtype=beta.dtype)
         for m in range(-k, k + 1):
             for n in range(-k, k + 1):
                 smin = max(0, m - n)
                 smax = min(k + m, k - n)
+
+                # Compute the coefficient for the first term in the sum.
+                mul = np.sqrt(
+                    comb(k + max(m, n), abs(m - n)) * comb(k - min(m, n), abs(m - n))
+                )
                 for s in range(smin, smax + 1):
-                    mul = (
-                        np.sqrt(factorial(k + m))
-                        / factorial(k + m - s)
-                        * np.sqrt(factorial(k + n))
-                        / factorial(s)
-                        * np.sqrt(factorial(k - m))
-                        / factorial(n - m + s)
-                        * np.sqrt(factorial(k - n))
-                        / factorial(k - n - s)
-                    )
                     d[:, n + k, m + k] += (
                         mul
                         * (-1) ** (n - m + s)
                         * (np.cos(beta / 2)) ** (2 * k + m - n - 2 * s)
                         * (np.sin(beta / 2)) ** (n - m + 2 * s)
                     )
+
+                    # Update mul for the next term in the sum.
+                    if s < smax:
+                        mul *= ((k + m - s) * (k - n - s)) / ((s + 1) * (n - m + s + 1))
         return d
 
     @staticmethod
