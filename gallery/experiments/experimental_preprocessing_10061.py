@@ -3,7 +3,7 @@ Preprocessing Pipeline - Experimental Data EMPIAR 10061
 =======================================================
 
 This notebook introduces a selection of components corresponding to
-using a `CentersCoordinateSource` in conjunction with CTF estimation
+using a `BoxesCoordinateSource` in conjunction with CTF estimation
 for real cryo-EM data.
 
 Specifically this pipeline uses the EMPIAR 10061
