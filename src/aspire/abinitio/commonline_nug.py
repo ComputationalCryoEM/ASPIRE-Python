@@ -683,12 +683,11 @@ class CommonlineNUG(Orient3D):
 
         # CC stores the modified objective coefficients for the next proximal ADMM solve.
         CC = [None] * self.Lmax
-        current = [np.copy(Xk) for Xk in X_admm]
 
         # Proximal refinement step.
         # Repeatedly bias the SDP objective toward the low-rank projection and resolve.
         for step in range(self.pr_iters):
-            X_proj = self._low_rank_projection(current, rank_Ak, self.pr_rank[step])
+            X_proj = self._low_rank_projection(X_admm, rank_Ak, self.pr_rank[step])
 
             for k_idx in range(self.Lmax):
                 CC[k_idx] = (
@@ -704,13 +703,13 @@ class CommonlineNUG(Orient3D):
             if self.verbose:
                 logger.info(
                     f"Proximal refine step {step + 1}/{self.pr_iters}: "
-                    f"relative update {self._relative_change(X_next, current):.3e}"
+                    f"relative update {self._relative_change(X_next, X_admm):.3e}"
                 )
 
             # Use the refined SDP solution as the starting point for the next projection step
-            current = [np.copy(Xk) for Xk in X_next]
+            X_admm = X_next
 
-        return current
+        return X_admm
 
     @staticmethod
     def _relative_change(A, B, eps=1e-12):
