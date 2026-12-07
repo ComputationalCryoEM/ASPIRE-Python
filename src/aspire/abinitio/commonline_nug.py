@@ -2024,7 +2024,7 @@ class _SymmetricADMM:
                     self.update_yI()
 
             self.update_X()
-            if t % 100 == 0:
+            if t % 100 == 0 or t == self.max_iter - 1:
                 self.print_updates()
             self.update_rho()
 
@@ -2196,7 +2196,7 @@ class _SymmetricADMM:
             1 + xp.linalg.norm(self.equality.bEq)
         )
         res_inq = self.fejer.residual_norm(self.X0, self.X1) / (
-            1 + abs(self.fejer.bI) * np.sqrt(self.Ngrid * self.blocks.n_img**2)
+            1 + abs(self.fejer.bI) * np.sqrt(self.Ngrid * self.blocks.n_packed)
         )
         p_resnorm = res_eq + res_inq
         d_resnorm = self.res_X / (1 + self.normC)
@@ -2254,9 +2254,7 @@ class _SymmetricADMM:
             1 + xp.linalg.norm(self.equality.bEq)
         )
         res_inq = self.fejer.residual_norm(self.X0, self.X1) / (
-            1
-            + abs(self.fejer.bI)
-            * np.sqrt(self.Ngrid * self.blocks.n_img * (self.blocks.n_img + 1) / 2)
+            1 + abs(self.fejer.bI) * np.sqrt(self.Ngrid * self.blocks.n_packed)
         )
 
         res_psdX = 0
