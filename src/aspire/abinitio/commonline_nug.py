@@ -1124,7 +1124,8 @@ class CommonlineNUG(Orient3D):
             copy=False,
         )
 
-        rotations = Rotation.from_euler(euler_angles).matrices.swapaxes(-1, -2)
+        # The algorithm solves for R.T, we invert to return R.
+        rotations = Rotation.from_euler(euler_angles).invert().matrices
 
         return rotations
 
