@@ -195,18 +195,6 @@ class Filter:
         """
         return 1
 
-    def _ctf_params(self):
-        """
-        Attempts to return n_filters-by-n_param array from prior filter.
-
-        When not avaiable from prior filter, raises error.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        raise NotImplementedError(
-            f"_ctf_params not implemented for {self.__class__.__name__}"
-        )
-
 
 class DualFilter(Filter):
     """
@@ -228,14 +216,6 @@ class DualFilter(Filter):
         """
 
         return len(self._filter)
-
-    def _ctf_params(self):
-        """
-        Return n_filters-by-n_param array from prior filter.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        return self._filter._ctf_params()
 
 
 class FunctionFilter(Filter):
@@ -324,14 +304,6 @@ class PowerFilter(Filter):
 
         return len(self._filter)
 
-    def _ctf_params(self):
-        """
-        Return n_filters-by-n_param array from prior filter.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        return self._filter._ctf_params()
-
     def __getitem__(self, item):
         """
         Return slice from filter stack as a new filter stack.
@@ -370,14 +342,6 @@ class LambdaFilter(Filter):
         """
 
         return LambdaFilter(self._filter[item], self._f)
-
-    def _ctf_params(self):
-        """
-        Return n_filters-by-n_param array from prior filter.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        return self._filter._ctf_params()
 
 
 class MultiplicativeFilter(Filter):
@@ -421,28 +385,6 @@ class MultiplicativeFilter(Filter):
         """
 
         return self._n
-
-    def _ctf_params(self):
-        """
-        Return n_filters-by-n_param array from prior filter.
-
-        Raises error if multiple or none found.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        _params = []
-        for c in self._components:
-            try:
-                _params.append(c._ctf_params())
-            except NotImplementedError:
-                pass
-
-        if len(_params) > 1:
-            raise RuntimeError("Multiple filters with CTF parameters found.")
-        elif len(_params) == 0:
-            raise RuntimeError("No CTF parameters found.")
-
-        return _params[0]
 
     def __getitem__(self, item):
         """
@@ -492,14 +434,6 @@ class ScaledFilter(Filter):
         """
 
         return len(self._filter)
-
-    def _ctf_params(self):
-        """
-        Return n_filters-by-n_param array from prior filter.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        return self._filter._ctf_params()
 
 
 class ArrayFilter(Filter):
@@ -733,24 +667,6 @@ class CTFFilter(Filter):
         """
         return self.n
 
-    def _ctf_params(self):
-        """
-        Return n_filters-by-n_param array.
-
-        :return: return n_filters-by-n_param array or error.
-        """
-        return np.array(
-            [
-                self.voltage,
-                self.defocus_u,
-                self.defocus_v,
-                self.defocus_ang,
-                self.Cs,
-                self.alpha,
-                self.B,
-            ]
-        ).T
-
     def _evaluate(self, omega, **kwargs):
         indices = kwargs.get("indices", None)
         if indices is None:
@@ -883,10 +799,21 @@ class CTFFilter(Filter):
         )
 
     def __eq__(self, other):
-        if len(self) != len(other):
+        if not isinstance(other, CTFFilter) or len(self) != len(other):
             return False
 
-        return np.all(self._ctf_params() == other._ctf_params())
+        return all(
+            np.array_equal(getattr(self, attr), getattr(other, attr))
+            for attr in (
+                "voltage",
+                "defocus_u",
+                "defocus_v",
+                "defocus_ang",
+                "Cs",
+                "alpha",
+                "B",
+            )
+        )
 
     def scale(self, c=1):
         """

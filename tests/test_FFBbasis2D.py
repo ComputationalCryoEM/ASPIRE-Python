@@ -189,11 +189,17 @@ def test_bulk_expand_radial_vec():
     stack_references = basis.filter_stack_to_basis_mats(filters, pixel_size=pixel_size)
     references = [basis.filter_to_basis_mat(f, pixel_size=pixel_size) for f in filters]
 
-    # Stack of all filter params
-    params = filters._ctf_params()
     # Stack of filter values
     _filter_vals = RadialCTFFilter.ctf_formula(
-        basis._filter_pts, pixel_size, *(params.T)
+        basis._filter_pts,
+        pixel_size,
+        filters.voltage,
+        filters.defocus_u,
+        filters.defocus_v,
+        filters.defocus_ang,
+        filters.Cs,
+        filters.alpha,
+        filters.B,
     )
 
     # Stack result
