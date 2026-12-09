@@ -1024,10 +1024,25 @@ class CommonlineNUG(Orient3D):
         #
         # Store these as the difference-phase and sum-phase matrices.
         blocks = X1.reshape(N, 3, N, 3).transpose(0, 2, 1, 3)
-        diffs = blocks[:, :, 0, 0]
-        sums = blocks[:, :, 0, 2]
-        ZZbar = diffs / np.abs(diffs)
-        ZZ = -sums / np.abs(sums)
+        diffs = blocks[:, :, 0, 0]  # X_ij[0, 0]
+        sums = blocks[:, :, 0, 2]  # X_ij[0, 2]
+
+        # Ideally, both magnitudes below equal sin(beta_i) * sin(beta_j) / 2.
+        # If either image is viewed along the symmetry axis (beta = 0 or pi),
+        # the magnitude is zero and the pair gives no phase information.
+        # Near the axis, the signal is weak, so skip pairs below the cutoff.
+        phase_cutoff = 0.005
+        diff_mag = np.abs(diffs)
+        sum_mag = np.abs(sums)
+
+        # Only use image pairs with enough signal to estimate the phase.
+        keep_diff = diff_mag > phase_cutoff
+        ZZbar = np.zeros_like(diffs)
+        ZZbar[keep_diff] = diffs[keep_diff] / diff_mag[keep_diff]
+
+        keep_sum = sum_mag > phase_cutoff
+        ZZ = np.zeros_like(sums)
+        ZZ[keep_sum] = -sums[keep_sum] / sum_mag[keep_sum]
 
         # Angular synchronization of the difference phases recovers
         # exp(i * alpha_i) up to a common phase.
