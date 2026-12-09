@@ -1672,20 +1672,9 @@ class _C1ADMM:
         Z0, Z1, Zq = self.equality.fun_AET(self.yE0, self.yE1, self.yEq)
         AIT_yI0, AIT_yI1 = self._get_AIT_yI()
 
-        S0 = self.C0.copy()
-        S0 -= Z0
-        S0 -= AIT_yI0
-        xp.divide(self.X0, self.rho, out=Z0)  # Z0 is no longer needed.
-        S0 -= Z0
-
-        S1 = self.C1.copy()
-        S1 -= Z1
-        S1 -= AIT_yI1
-        xp.divide(self.X1, self.rho, out=Z1)  # Z1 is no longer needed.
-        S1 -= Z1
-
-        # S0 = C0 - Z0 - AIT_yI0 - X0 / rho
-        # S1 = C1 - Z1 - AIT_yI1 - X1 / rho
+        # Compute the slack matrices before projecting them onto the PSD cone.
+        S0 = self.C0 - Z0 - AIT_yI0 - self.X0 / self.rho
+        S1 = self.C1 - Z1 - AIT_yI1 - self.X1 / self.rho
         Sq = -Zq - self.Xq / self.rho
 
         # Free the full adjoint and equality arrays before the PSD projections.
