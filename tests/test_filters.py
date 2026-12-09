@@ -561,3 +561,54 @@ def test_downsample_cache():
     sim_dsc = src.downsample(K).cache().images[:]
 
     np.testing.assert_allclose(sim_dsc, sim_ds)
+
+
+def test_phase_flip_filter_stack():
+    """
+    After `phase_flip`, the source `filter_stack` should be abs(CTF),
+    and downsampling (in either order) should scale it exactly once.
+    """
+    L = 64  # image/filter size
+    Lds = 33  # downsample
+    n = 5  # num filters
+    pixel_size = 1.5
+    ctf = CTFFilter(
+        defocus_u=np.linspace(8000, 20000, n), defocus_ang=np.linspace(0, 1, n)
+    )
+    src = ArrayImageSource(np.zeros((n, L, L), dtype=np.float32), pixel_size=pixel_size)
+    src.filter_stack = ctf
+    src.filter_indices = np.arange(n)
+
+    pf_ds = src.phase_flip().downsample(Lds)
+    ds_pf = src.downsample(Lds).phase_flip()
+    ds_pixel_size = pixel_size * L / Lds
+    for s in (pf_ds, ds_pf):
+        np.testing.assert_allclose(s.pixel_size, ds_pixel_size)
+
+    # Reference abs(CTF) evaluated at the downsampled pixel size
+    ref = np.abs(ctf.evaluate_grid(Lds, pixel_size=ds_pixel_size))
+    for s in (pf_ds, ds_pf):
+        assert isinstance(s.filter_stack, MultiplicativeFilter)
+        h = s.filter_stack.evaluate_grid(Lds, pixel_size=s.pixel_size)
+        np.testing.assert_allclose(h, ref, atol=1e-12)
+
+
+def test_composite_filter_scale():
+    """
+    `scale` on Lambda/Multiplicative filters should delegate to components.
+    This avoids mixing scaling between filters.
+    """
+    c = 2.0
+    ctf = CTFFilter(defocus_u=np.linspace(8000, 20000, 3))
+    arr = ArrayFilter(np.random.default_rng(SEED).random((8, 8)) + 1)
+
+    assert ctf.scale(c) is ctf
+    scaled_lambda = LambdaFilter(ctf, np.abs).scale(c)
+    assert isinstance(scaled_lambda, LambdaFilter)
+    assert scaled_lambda._filter is ctf
+
+    scaled_mul = MultiplicativeFilter(ctf, ctf.sign, arr).scale(c)
+    assert isinstance(scaled_mul, MultiplicativeFilter)
+    assert scaled_mul._components[0] is ctf
+    assert scaled_mul._components[1]._filter is ctf
+    assert isinstance(scaled_mul._components[2], ScaledFilter)

@@ -343,6 +343,15 @@ class LambdaFilter(Filter):
 
         return LambdaFilter(self._filter[item], self._f)
 
+    def scale(self, c=1):
+        """
+        Scale the underlying filter, then apply `self._f`.
+
+        :param c: The scaling factor.
+        :return: `LambdaFilter` of the scaled underlying filter.
+        """
+        return LambdaFilter(self._filter.scale(c), self._f)
+
 
 class MultiplicativeFilter(Filter):
     """
@@ -394,6 +403,15 @@ class MultiplicativeFilter(Filter):
         """
 
         return MultiplicativeFilter(*list(c[item] for c in self._components))
+
+    def scale(self, c=1):
+        """
+        Scale each underlying filter.
+
+        :param c: The scaling factor.
+        :return: `MultiplicativeFilter` of the scaled components.
+        """
+        return MultiplicativeFilter(*(f.scale(c) for f in self._components))
 
 
 class ScaledFilter(Filter):

@@ -1030,6 +1030,14 @@ class ImageSource(ABC):
                 IndexedXform(unique_xforms, self.filter_indices)
             )
 
+            # Phase flipped images are `CTF * sign(CTF) = abs(CTF)`.
+            # Update the filter stack to match, so consumers
+            # (covariance and mean estimation) model the phase flipped data.
+            logger.info("Extending filter stack by phase flip sign filter")
+            self.filter_stack = MultiplicativeFilter(
+                self.filter_stack, self.filter_stack.sign
+            )
+
         else:
             # No CTF filters found
             logger.warning(
