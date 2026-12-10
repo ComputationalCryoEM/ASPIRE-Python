@@ -41,7 +41,7 @@ PIXEL_SIZE = 0.3185
 root_data_dir = "10061/data"
 # Build list of input files.
 mrc_flist = glob.glob(os.path.join(root_data_dir, "**/*.mrc"))
-centers_flist = glob.glob(os.path.join(root_data_dir, "*.box"))
+boxes_flist = glob.glob(os.path.join(root_data_dir, "*.box"))
 
 
 # These are user configurable
@@ -96,7 +96,7 @@ if not (
 # %%
 # Map Source Paths
 # ----------------
-# The following code handles organizing and mapping the MRC, centers,
+# The following code handles organizing and mapping the MRC, boxes,
 # and CTF estimates into coherent lists for the
 # `BoxesCoordinateSource` to consume.  `CoordinateSource` classes
 # generally expect an implicitly organized mapping of the input
@@ -119,12 +119,12 @@ def extract_ids(paths, regex=r"EMD-(.*)\."):
 
 # Convert each type of available data into dicts of {id:path...}
 mrc_flist = extract_ids(mrc_flist)
-centers_flist = extract_ids(centers_flist)
+boxes_flist = extract_ids(boxes_flist)
 ctf_flist = extract_ids(ctf_flist)
 
-# Define the set of ids where both the MRC and centers are provided.
+# Define the set of ids where both the MRC and boxes are provided.
 # This handles the situation where no particles were chosen from some micrographs.
-selected_ids = sorted(set(centers_flist.keys()) & set(mrc_flist.keys()))
+selected_ids = sorted(set(boxes_flist.keys()) & set(mrc_flist.keys()))
 
 # Every selected micrograph also requires a CTF estimate.  Missing
 # estimates can occur when a previous CTF estimation run was
@@ -139,11 +139,11 @@ if missing_ctf_ids:
     )
     selected_ids = [i for i in selected_ids if i in ctf_flist]
 
-# Loop over the `selected_ids` generating sorted lists of MRC, centers, and CTF input files.
+# Loop over the `selected_ids` generating sorted lists of MRC, boxes, and CTF input files.
 selected_src_flist = []
 selected_ctf_flist = []
 for i in selected_ids:
-    selected_src_flist.append((mrc_flist[i], centers_flist[i]))
+    selected_src_flist.append((mrc_flist[i], boxes_flist[i]))
     selected_ctf_flist.append(ctf_flist[i])
 
 # %%
