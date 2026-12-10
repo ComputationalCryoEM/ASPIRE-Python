@@ -65,7 +65,9 @@ class CoordinateSource(ImageSource, ABC):
         :param max_rows: Maximum number of particles to read. (If `None`, will attempt to load all particles)
         :param B: CTF envelope decay factor
         :param symmetry_group: A `SymmetryGroup` object or string corresponding to the symmetry of the molecule.
-        :param bin_multiplier: Optional positive integer for datasets where coordinates correspond to binned representations of the micrograph.  Default 1.
+        :param bin_multiplier: Optional positive integer for datasets where
+            coordinates correspond to binned representations of the micrograph.
+            Default 1.
         :param flip_y_origin_coord: Default False, Y coordinates follow the RELION convention,
             indexing micrograph rows in file storage order.  Set True for Y coordinates
             measured from the opposite (last stored row) edge of the micrograph.
@@ -573,7 +575,9 @@ class BoxesCoordinateSource(CoordinateSource):
         :param max_rows: Maximum number of particles to read. (If `None`, will attempt to load all particles)
         :param B: CTF envelope decay factor
         :param symmetry_group: A `SymmetryGroup` object or string corresponding to the symmetry of the molecule.
-        :param bin_multiplier: Optional positive integer for datasets where coordinates correspond to binned representations of the micrograph.  Default 1.
+        :param bin_multiplier: Optional positive integer for datasets where
+            coordinates correspond to binned representations of the micrograph.
+            Default 1.
         :param flip_y_origin_coord: Default False, Y coordinates follow the RELION,
             indexing micrograph rows in file storage order.  Set True for Y coordinates
             measured from the opposite (last stored row) edge of the micrograph.
@@ -713,7 +717,9 @@ class CentersCoordinateSource(CoordinateSource):
         attempt to load all particles)
         :param B: CTF envelope decay factor
         :param symmetry_group: A `SymmetryGroup` object or string corresponding to the symmetry of the molecule.
-        :param bin_multiplier: Optional positive integer for datasets where coordinates correspond to binned representations of the micrograph.  Default 1.
+        :param bin_multiplier: Optional positive integer for datasets where
+            coordinates correspond to binned representations of the micrograph.
+            Default 1.
         :param xy_cols: Optionally define columns containing the center x,y coordinates contained in `files`. Zero based indexing, defaults to (0,1).
         :param flip_y_origin_coord: Default False, Y coordinates follow the RELION convention,
             indexing micrograph rows in file storage order.  Set True for Y coordinates
