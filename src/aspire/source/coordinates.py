@@ -578,7 +578,7 @@ class BoxesCoordinateSource(CoordinateSource):
         :param bin_multiplier: Optional positive integer for datasets where
             coordinates correspond to binned representations of the micrograph.
             Default 1.
-        :param flip_y_origin_coord: Default False, Y coordinates follow the RELION,
+        :param flip_y_origin_coord: Default False, Y coordinates follow the RELION convention,
             indexing micrograph rows in file storage order.  Set True for Y coordinates
             measured from the opposite (last stored row) edge of the micrograph.
         """
