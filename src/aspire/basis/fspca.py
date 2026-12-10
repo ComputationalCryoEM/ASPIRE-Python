@@ -37,6 +37,8 @@ class FSPCABasis(SteerableBasis2D):
         components=None,
         filter_expand_method=None,
         batch_size=512,
+        apply_filters=False,
+        denoise_coefs=True,
     ):
         """
 
@@ -55,11 +57,27 @@ class FSPCABasis(SteerableBasis2D):
             `filter_stack_to_basis_mats`.
         :param batch_size: Batch size for computing basis coefficients.
             `batch_size` is also passed to BatchedRotCov2D.
+        :param apply_filters: Include `src.filter_stack` (typically CTF)
+            in the covariance estimation via BatchedRotCov2D.
+            Default `False` computes the FSPCA basis without filter
+            (CTF) correction, as in the legacy (MATLAB) steerable PCA
+            of phase flipped images.
+        :param denoise_coefs: Compute `spca_coef` from covariance Wiener
+            filtered (CWF) coefficients, `BatchedRotCov2D.get_cwf_coefs`,
+            instead of the raw image coefficients. Default `True`.
+            Without filters this is a per component shrinkage
+            `eigval / (eigval + noise_var)`.  With filters, each image is
+            CTF corrected, so coefficients match the (filter corrected)
+            covariance eigenvectors.  Components with non-positive
+            eigenvalues are excluded from compression, since their
+            denoised coefficients vanish.
         """
 
         self.src = src
         self.batch_size = batch_size
         self.filter_expand_method = filter_expand_method
+        self.apply_filters = apply_filters
+        self.denoise_coefs = denoise_coefs
 
         # Automatically generate basis if needed.
         if basis is None:
@@ -166,6 +184,7 @@ class FSPCABasis(SteerableBasis2D):
             basis=self.basis,
             expand_method=self.filter_expand_method,
             batch_size=self.batch_size,
+            apply_filters=self.apply_filters,
         )
         covar_opt = {
             "shrinker": "frobenius_norm",
@@ -177,6 +196,8 @@ class FSPCABasis(SteerableBasis2D):
             "precision": "float64",
             "preconditioner": "identity",
         }
+        # Retained for computing denoised (CWF) coefficients.
+        self._cov2d = cov2d
         self.mean_coef_est = cov2d.get_mean()
         self.covar_coef_est = cov2d.get_covar(
             mean_coef=self.mean_coef_est,
@@ -250,6 +271,12 @@ class FSPCABasis(SteerableBasis2D):
         # the coefs.  This is used later for compression and index re-generation.
         self.sorted_indices = np.argsort(-np.abs(self._eigvals))
 
+        if self.denoise_coefs:
+            # Order by signed eigenvalue so non-positive components
+            # sort last, then exclude them from compression.
+            self.sorted_indices = np.argsort(-self._eigvals)
+            self._exclude_nonpositive_components()
+
         compressed_indices = self._get_compressed_indices()
 
         self.spca_coef = np.zeros(
@@ -269,6 +296,15 @@ class FSPCABasis(SteerableBasis2D):
             start = i * self.batch_size
             finish = min((i + 1) * self.batch_size, self.src.n)
             batch_coef = self.basis.evaluate_t(self.src.images[start:finish])
+            if self.denoise_coefs:
+                batch_coef = self._cov2d.get_cwf_coefs(
+                    batch_coef,
+                    self._cov2d.ctf_basis,
+                    self._cov2d.ctf_idx[start:finish],
+                    mean_coef=self.mean_coef_est,
+                    covar_coef=self.covar_coef_est,
+                    noise_var=self.noise_var,
+                )
             batch_coef = batch_coef.asnumpy()
 
             # Make the Data matrix (A_k)
@@ -397,6 +433,27 @@ class FSPCABasis(SteerableBasis2D):
         return Coef(self.basis, c @ eigvecs.T, pixel_size=c.pixel_size)
 
     # TODO: Python>=3.8 @cached_property
+    def _exclude_nonpositive_components(self):
+        """
+        Reduce `self.components` to the number of (complex) components
+        with positive eigenvalues.
+
+        Denoised (CWF) coefficients vanish for components with zero
+        eigenvalue, which downstream (eg. bispectrum log amplitudes)
+        cannot use.  Components are compressed in order of decreasing
+        eigenvalue magnitude, so limiting the count excludes them.
+        """
+        positive = self._eigvals > 0
+        n_positive = len(
+            set(zip(self.angular_indices[positive], self.radial_indices[positive]))
+        )
+        if self.components > n_positive:
+            logger.warning(
+                f"Only {n_positive} components have positive eigenvalues,"
+                f" reducing components from {self.components} to {n_positive}."
+            )
+            self.components = n_positive
+
     def _get_compressed_indices(self):
         """
         Return the sorted compressed (truncated) indices into the full FSPCA basis.

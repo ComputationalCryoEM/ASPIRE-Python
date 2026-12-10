@@ -511,7 +511,9 @@ class BatchedRotCov2D(RotCov2D):
         DOI: 10.1016/j.jsb.2016.04.013
     """
 
-    def __init__(self, src, basis=None, expand_method=None, batch_size=512):
+    def __init__(
+        self, src, basis=None, expand_method=None, batch_size=512, apply_filters=True
+    ):
         """
         Initialize from `src` with optional configuration for `basis` and filter expansion.
 
@@ -519,15 +521,22 @@ class BatchedRotCov2D(RotCov2D):
             be extracted.
         :param basis: The `FBBasis2D` object used to decompose the images. By
             default, this is set to `FFBBasis2D((src.L, src.L))`.
+        :param expand_method: Passed to `basis.filter_stack_to_basis_mats`.
+            Default `None` will attempt to automatically choose.
         :param batch_size: The number of images to process at a time (default 512).
             512 is a good starting point for large images with a GPU where
             memory is a concern.  If the GPU runs out of memory, try
             scaling down `batch_size`.  For hi-memory CPU applications,
             scaling up to a larger value such as 8192 may yield better performance.
+        :param apply_filters: Include `src.filter_stack` (typically CTF)
+            in the mean and covariance estimation, default `True`.
+            When `False`, the filter stack is ignored and identity
+            filters are used, as if `src.filter_stack` were `None`.
         """
         self.src = src
         self.basis = basis
         self.batch_size = batch_size
+        self.apply_filters = apply_filters
         self.dtype = self.src.dtype
 
         self.b_mean = None
@@ -541,8 +550,10 @@ class BatchedRotCov2D(RotCov2D):
         # The underlying code in `filter_stack_to_basis_mats` will
         # further qualify and log if optimized path is possible, or
         # default to the legacy computation.
-        if expand_method is None and (
-            self.src.filter_stack is not None and self.src.filter_stack.radial
+        if (
+            expand_method is None
+            and self.apply_filters
+            and (self.src.filter_stack is not None and self.src.filter_stack.radial)
         ):
             logger.info(
                 "Found `src.filter_stack` is radial, autoenabling expand_method='radial'"
@@ -565,8 +576,13 @@ class BatchedRotCov2D(RotCov2D):
         if self.basis is None:
             self.basis = FFBBasis2D((src.L, src.L), dtype=self.dtype)
 
-        if src.filter_stack is None:
-            logger.info("CTF filters are not included in Cov2D denoising")
+        if src.filter_stack is None or not self.apply_filters:
+            if src.filter_stack is None:
+                logger.info("CTF filters are not included in Cov2D denoising")
+            else:
+                logger.info(
+                    "`apply_filters=False`, ignoring `src.filter_stack` in Cov2D."
+                )
             # set all CTF filters to an identity filter
             self.ctf_idx = np.zeros(src.n, dtype=int)
             self.ctf_basis = [self._identity_mat()]

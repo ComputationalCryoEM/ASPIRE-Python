@@ -30,6 +30,8 @@ class RIRClass2D(Class2D):
         batch_size=512,
         dtype=None,
         rng=None,
+        fspca_apply_filters=False,
+        fspca_denoise_coefs=True,
     ):
         """
         Constructor of an object for classifying 2D images using
@@ -59,6 +61,12 @@ class RIRClass2D(Class2D):
         :param batch_size: Chunk size (typically number of images) for batched methods.
         :param dtype: Optional dtype, otherwise taken from src.
         :param rng: Optional RNG or seed.
+        :param fspca_apply_filters: Passed to `FSPCABasis` as `apply_filters`
+            when `pca_basis` is not provided. Default `False`.
+            See `FSPCABasis`.
+        :param fspca_denoise_coefs: Passed to `FSPCABasis` as `denoise_coefs`
+            when `pca_basis` is not provided. Default `True`.
+            See `FSPCABasis`.
         :return: RIRClass2D instance to be used to compute bispectrum-like rotationally invariant 2D classification.
         """
 
@@ -117,6 +125,8 @@ class RIRClass2D(Class2D):
                 "RIRClass2D has currently only been developed for pca_basis as a FSPCABasis."
             )
         self.pca_basis = pca_basis
+        self.fspca_apply_filters = fspca_apply_filters
+        self.fspca_denoise_coefs = fspca_denoise_coefs
 
         # When a user provides a `pca_basis` and `fspca_components`
         #  the arg is either redundant (same) or conflicting with `pca_basis`.
@@ -170,7 +180,11 @@ class RIRClass2D(Class2D):
         # # Stage 1: Compute coef and reduce dimensionality.
         if self.pca_basis is None:
             self.pca_basis = FSPCABasis(
-                self.src, components=self.fspca_components, batch_size=self.batch_size
+                self.src,
+                components=self.fspca_components,
+                batch_size=self.batch_size,
+                apply_filters=self.fspca_apply_filters,
+                denoise_coefs=self.fspca_denoise_coefs,
             )
 
         # Get the expanded coefs in the compressed FSPCA space.
