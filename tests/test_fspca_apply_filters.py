@@ -102,16 +102,20 @@ def test_fspca_apply_filters(srcs, basis):
     """
     src, src_no_filters = srcs
 
-    fspca_default = FSPCABasis(src, basis=basis, noise_var=NOISE_VAR)
+    # Denoising drops non-positive eigenvalue components, which can
+    # change the number of components.  Disable it to compare eigvals.
+    kw = dict(basis=basis, noise_var=NOISE_VAR, denoise_coefs=False)
+
+    fspca_default = FSPCABasis(src, **kw)
     assert fspca_default.apply_filters is False
 
-    fspca_nf = FSPCABasis(src_no_filters, basis=basis, noise_var=NOISE_VAR)
+    fspca_nf = FSPCABasis(src_no_filters, **kw)
     np.testing.assert_allclose(fspca_default.eigvals, fspca_nf.eigvals)
     np.testing.assert_allclose(
         fspca_default.mean_coef_est.asnumpy(), fspca_nf.mean_coef_est.asnumpy()
     )
 
-    fspca_on = FSPCABasis(src, basis=basis, noise_var=NOISE_VAR, apply_filters=True)
+    fspca_on = FSPCABasis(src, apply_filters=True, **kw)
     assert fspca_on.apply_filters is True
     assert not np.allclose(fspca_default.eigvals, fspca_on.eigvals)
 

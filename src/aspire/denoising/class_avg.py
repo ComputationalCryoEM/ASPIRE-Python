@@ -434,9 +434,8 @@ class DebugClassAvgSource(ClassAvgSource):
                 fspca_components=400,
                 bispectrum_components=300,  # Compressed Features after last PCA stage.
                 n_nbor=n_nbor,
-                large_pca_implementation="legacy",
                 nn_implementation="legacy",
-                bispectrum_implementation="legacy",
+                bispectrum_implementation="sampled",
             )
 
         if averager is None:
@@ -513,9 +512,8 @@ class LegacyClassAvgSource(ClassAvgSource):
                 fspca_components=400,
                 bispectrum_components=300,  # Compressed Features after last PCA stage.
                 n_nbor=n_nbor,
-                large_pca_implementation="legacy",
                 nn_implementation="sklearn",  # Note this is different than debug
-                bispectrum_implementation="legacy",
+                bispectrum_implementation="sampled",
             )
 
         if averager is None:
@@ -656,9 +654,8 @@ class ClassAvgSourcev140(ClassAvgSource):
                 fspca_components=400,
                 bispectrum_components=300,  # Compressed Features after last PCA stage.
                 n_nbor=n_nbor,
-                large_pca_implementation="legacy",
                 nn_implementation="sklearn",  # Note this is different than debug
-                bispectrum_implementation="legacy",
+                bispectrum_implementation="sampled",
             )
 
         if averager is None:
@@ -741,9 +738,8 @@ class ClassAvgSourcev132(ClassAvgSource):
                 fspca_components=400,
                 bispectrum_components=300,  # Compressed Features after last PCA stage.
                 n_nbor=n_nbor,
-                large_pca_implementation="legacy",
                 nn_implementation="sklearn",  # Note this is different than debug
-                bispectrum_implementation="legacy",
+                bispectrum_implementation="sampled",
             )
 
         if averager is None:

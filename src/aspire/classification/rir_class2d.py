@@ -4,10 +4,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.neighbors import NearestNeighbors
 
-from aspire.basis import Coef, ComplexCoef, FSPCABasis
+from aspire.basis import Coef, FSPCABasis
 from aspire.classification import Class2D
-from aspire.classification.legacy_implementations import bispec_2drot_large, pca_y
-from aspire.numeric import ComplexPCA
+from aspire.classification.bispec_pca import compressed_features, sampled_bispectrum
+from aspire.classification.legacy_implementations import _bispec_2drot_large, _pca_y
 from aspire.utils import trange
 
 logger = logging.getLogger(__name__)
@@ -20,13 +20,11 @@ class RIRClass2D(Class2D):
         pca_basis=None,
         fspca_components=None,
         alpha=1 / 3,
-        sample_n=4000,  # Paper had 4000, but MATLAB code suggested 50000
+        sample_n=50000,  # Paper had 4000, MATLAB code uses 50000
         bispectrum_components=300,
         n_nbor=100,
-        bispectrum_freq_cutoff=None,
-        large_pca_implementation="legacy",
         nn_implementation="legacy",
-        bispectrum_implementation="legacy",
+        bispectrum_implementation="sampled",
         batch_size=512,
         dtype=None,
         rng=None,
@@ -51,13 +49,15 @@ class RIRClass2D(Class2D):
         :param fspca_components: Optinally set number of components (top eigvals) to keep from full FSCPA.
             Default value of None will infer from `pca_basis` when provided, otherwise defaults to 400.
         :param alpha: Amplitude Power Scale, default 1/3 (eq 20 from  RIIR paper).
-        :param sample_n: Threshold for random sampling of bispectrum coefs. Default 4000,
-            high values such as 50000 reduce random sampling.
+        :param sample_n: Threshold for random sampling of bispectrum coefs. Default 50000,
+            matching the legacy MATLAB code. Lower values such as 4000 (from the paper)
+            increase random sampling, which is faster but may degrade classification.
         :param n_nbor: Number of nearest neighbors to compute.
-        :param bispectrum_freq_cutoff: Truncate (zero) high k frequecies above (int) value, defaults off (None).
-        :param large_pca_implementation: See `pca`.
         :param nn_implementation: See `nn_classification`.
-        :param bispectrum_implementation: See `bispectrum`.
+        :param bispectrum_implementation: See `bispectrum` and `pca`.
+            Selects both the bispectrum and the large PCA used to
+            compress it. One of "sampled" (sampled, batched, gpu)
+            or "legacy" which is derived from the MATLAB as a reference.
         :param batch_size: Chunk size (typically number of images) for batched methods.
         :param dtype: Optional dtype, otherwise taken from src.
         :param rng: Optional RNG or seed.
@@ -91,33 +91,19 @@ class RIRClass2D(Class2D):
         self._nn_implementation = nn_implementation  # Save str for logger
         self._nn_classification = nn_implementations[nn_implementation]
 
-        # # Do we have a sane Large Dataset PCA
-        large_pca_implementations = {
-            "legacy": self._legacy_pca,
-            "sklearn": self._sk_pca,
-        }
-        if large_pca_implementation not in large_pca_implementations:
-            raise ValueError(
-                f"Provided large_pca_implementation={large_pca_implementation} not in {large_pca_implementations.keys()}"
-            )
-        self._pca = large_pca_implementations[large_pca_implementation]
-
-        # # Do we have a sane Bispectrum component
+        # Check we have a sane Bispectrum component
+        # Each bispectrum implementation is paired with its large PCA.
         bispectrum_implementations = {
-            "legacy": self._legacy_bispectrum,
-            "devel": self._devel_bispectrum,
+            "legacy": (self._legacy_bispectrum, self._legacy_pca),
+            "sampled": (self._sampled_bispectrum, self._sampled_pca),
         }
         if bispectrum_implementation not in bispectrum_implementations:
             raise ValueError(
                 f"Provided bispectrum_implementation={bispectrum_implementation} not in {bispectrum_implementations.keys()}"
             )
-        elif bispectrum_implementation == "legacy" and self._pca != self._legacy_pca:
-            raise ValueError(
-                '"legacy" bispectrum_implementation implies'
-                ' large_pca_implementation="legacy".'
-                " Check class configuration and retry."
-            )
-        self._bispectrum = bispectrum_implementations[bispectrum_implementation]
+        self._bispectrum, self._pca = bispectrum_implementations[
+            bispectrum_implementation
+        ]
 
         # For now, only run with FSPCA basis
         if pca_basis and not isinstance(pca_basis, FSPCABasis):
@@ -159,7 +145,6 @@ class RIRClass2D(Class2D):
 
         self.sample_n = sample_n
         self.alpha = alpha
-        self.bispectrum_freq_cutoff = bispectrum_freq_cutoff
 
         if self.src.n < self.bispectrum_components:
             raise RuntimeError(
@@ -223,7 +208,8 @@ class RIRClass2D(Class2D):
         since that would be the smallest dimension.
 
         To extend class with an additional PCA like method,
-        add as private method and list in `large_pca_implementations`.
+        add as private method and pair it with a bispectrum
+        method in `bispectrum_implementations`.
 
         :param M: Array (n_img, m_features), typically complex.
         :returns: Tuple of arrays coef_b coef_b_r.
@@ -380,7 +366,7 @@ class RIRClass2D(Class2D):
 
         # ### The following was from legacy code. Be careful wrt order.
         M = M.T
-        u, s, v = pca_y(M, self.bispectrum_components, rng=self.rng)
+        u, s, v = _pca_y(M, self.bispectrum_components, rng=self.rng)
 
         # Contruct coefficients
         coef_b = np.einsum("i, ij -> ij", s, np.conjugate(v))
@@ -396,94 +382,18 @@ class RIRClass2D(Class2D):
 
         return coef_b, coef_b_r
 
-    def _sk_pca(self, M):
-        # Avoiding SK directly for now,
-        #   while it is really useful, it
-        #   expects real data.
-        #   We use an extension of SK that is hacked to admit complex.
-        pca = ComplexPCA(
-            self.bispectrum_components,
-            copy=False,  # careful, overwrites data matrix... we'll handle the copies.
-            svd_solver="auto",  # use randomized (Halko) for larger problems
-            # sk does not currently accept rng, instead we use rng to generate a seed integer.
-            random_state=self.rng.integers(0, 2**31 - 1),
+    def _sampled_pca(self, M):
+        """
+        Batched (optionally GPU) equivalent of `_legacy_pca`.
+
+        See `bispec_pca.compressed_features`.
+        """
+        coef_b, coef_b_r = compressed_features(
+            M.T, self.bispectrum_components, rng=self.rng
         )
-        coef_b = pca.fit_transform(M.copy())
-        coef_b_r = coef_b.conj()
 
-        # I'm also not sure why this norm is needed...
-        #  but it does work better with it.
-        coef_b /= np.linalg.norm(coef_b, axis=1)[:, np.newaxis]
-        coef_b_r /= np.linalg.norm(coef_b_r, axis=1)[:, np.newaxis]
-
-        return coef_b, coef_b_r
-
-    def _devel_bispectrum(self, coef):
-        coef = self.pca_basis.to_complex(coef)
-        # Take just positive frequencies, corresponds to complex indices.
-        # Original implementation used norm of Complex values, here abs of Real.
-        eigvals = np.abs(self.pca_basis.eigvals[self.pca_basis.signs_indices >= 0])
-
-        # Legacy code included a sanity check:
-        # non_zero_freqs = self.pca_basis.complex_angular_indices != 0
-        # coef_norm = np.log(np.power(np.abs(coef[:,non_zero_freqs]), self.alpha)).all())
-        # just stick to the paper (eq 20) for now , look at this more later.
-
-        coef_normed = np.where(
-            coef == 0, 0, coef / np.power(np.abs(coef), 1 - self.alpha)
-        )  # should use an epsilon here...
-
-        if not np.isfinite(coef_normed).all():
-            raise ValueError("Coefs should be finite")
-
-        # ## Compute and reduce Bispectrum
-        m = np.power(eigvals, self.alpha)
-        m = m[
-            self.pca_basis.complex_angular_indices != 0
-        ]  # filter non_zero_freqs eq 18,19
-        pm = m / np.sum(m)
-        x = self.rng.random(len(m))
-        m_mask = x < self.sample_n * pm
-
-        M = None
-
-        for i in trange(self.src.n):
-            B = self.pca_basis.calculate_bispectrum(
-                ComplexCoef(self.pca_basis, coef_normed[i]),
-                filter_nonzero_freqs=True,
-                freq_cutoff=self.bispectrum_freq_cutoff,
-            )
-
-            # ### Truncate Bispectrum (by sampling)
-            # ### Note, where is this written down? (and is it even needed?)
-            # It is only briefly mentioned in the paper and was more/less
-            # soft disabled in the matlab code.
-            B = B[m_mask][:, m_mask]
-            logger.info(f"Truncating Bispectrum to {B.shape} ({np.size(B)}) coefs.")
-
-            # B is symmetric, take lower triangle of first two axis.
-            tril = np.tri(B.shape[0], dtype=bool)
-            B = B[tril, :]
-            logger.info(f"Symmetry reduced Bispectrum to {np.size(B)} coefs.")
-            # B is sparse and should have same sparsity for any image up to underflows...
-            B = B.ravel()[np.flatnonzero(B)]
-            logger.info(f"Sparse (nnz) reduced Bispectrum to {np.size(B)} coefs.")
-
-            # Legacy code had bispect flattened as CSR and some other hacks.
-            #   For now, we'll compute it densely then take nonzeros.
-            if M is None:
-                # Instanstiate M with B's nnz size
-                M = np.empty((self.src.n, B.shape[0]), dtype=coef.dtype)
-            M[i] = B
-
-        # Reduce dimensionality of Bispectrum sample with PCA
-        logger.info(
-            f"Computing Large PCA, returning {self.bispectrum_components} components."
-        )
-        # should add memory sanity check here... these can be crushingly large...
-        coef_b, coef_b_r = self.pca(M)
-
-        return coef_b, coef_b_r
+        # Transpose to (n_img, n_components)
+        return coef_b.T, coef_b_r.T
 
     def _legacy_bispectrum(self, coef, retry_attempts=3):
         """
@@ -493,6 +403,46 @@ class RIRClass2D(Class2D):
         :param coef: Real valued basis coefficients.
         :param retry_attempts: Optional, max attempts to retry randomized
             bispec_2drot_large.  Defaults to 3.
+
+        :return: Compressed feature and reflected feature vectors.
+        """
+
+        return self._bispectrum_with_retry(
+            coef, _bispec_2drot_large, retry_attempts=retry_attempts
+        )
+
+    def _sampled_bispectrum(self, coef, retry_attempts=3):
+        """
+        Batched (optionally GPU) equivalent of `_legacy_bispectrum`.
+        The sampled bispectrum features are generated in blocks of
+        images and never stored.  See `bispec_pca.sampled_bispectrum`.
+
+        Unlike the legacy code, which always computes 300 compressed
+        features, this returns `bispectrum_components` features.
+
+        :param coef: Real valued basis coefficients.
+        :param retry_attempts: Optional, max attempts to retry randomized
+            feature sampling.  Defaults to 3.
+
+        :return: Compressed feature and reflected feature vectors.
+        """
+
+        return self._bispectrum_with_retry(
+            coef,
+            sampled_bispectrum,
+            retry_attempts=retry_attempts,
+            n_components=self.bispectrum_components,
+        )
+
+    def _bispectrum_with_retry(self, coef, bispec_fn, retry_attempts=3, **kwargs):
+        """
+        Compute bispectrum features with `bispec_fn`, retrying when
+        the random feature sampling returns no features.
+
+        :param coef: Real valued basis coefficients.
+        :param bispec_fn: `_bispec_2drot_large` or `sampled_bispectrum`.
+        :param retry_attempts: Max attempts to retry `bispec_fn`.
+        :param kwargs: Additional arguments passed to `bispec_fn`.
 
         :return: Compressed feature and reflected feature vectors.
         """
@@ -520,13 +470,14 @@ class RIRClass2D(Class2D):
         # different sequences on iteration.
         attempt = 0
         while attempt < retry_attempts:
-            coef_b, coef_b_r = bispec_2drot_large(
+            coef_b, coef_b_r = bispec_fn(
                 coef=coef.T,  # Note F style transpose here and in return
                 freqs=self.pca_basis.complex_angular_indices,
                 eigval=complex_eigvals,
                 alpha=self.alpha,
                 sample_n=self.sample_n,
                 rng=self.rng,
+                **kwargs,
             )
             attempt += 1
             # If we have produced a feature vector
@@ -536,7 +487,7 @@ class RIRClass2D(Class2D):
         # while-else: we've exceeded retry attempts.
         else:
             raise RuntimeError(
-                "bispec_2drot_large failed to return valid feature vector."
+                f"{bispec_fn.__name__} failed to return valid feature vector."
                 f" Returned {coef_b.shape} after {attempt} attempts."
             )
 

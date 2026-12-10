@@ -167,7 +167,6 @@ def classifier(class_sim_fixture):
         bispectrum_components=51,  # Compressed Features after last PCA stage.
         n_nbor=10,
         sample_n=50000,
-        large_pca_implementation="legacy",
         nn_implementation="legacy",
         bispectrum_implementation="legacy",
         rng=SEED,

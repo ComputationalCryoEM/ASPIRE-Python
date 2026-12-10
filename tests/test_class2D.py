@@ -15,7 +15,7 @@ from aspire.basis import (
     PSWFBasis2D,
 )
 from aspire.classification import RIRClass2D
-from aspire.classification.legacy_implementations import bispec_2drot_large, pca_y
+from aspire.classification.legacy_implementations import _bispec_2drot_large, _pca_y
 from aspire.noise import WhiteNoiseAdder
 from aspire.source import Simulation
 from aspire.utils import utest_tolerance
@@ -233,9 +233,8 @@ def test_incorrect_components(sim_fixture2):
     ):
         _ = RIRClass2D(
             clean_src,
-            clean_fspca_basis,  # 400 components
-            fspca_components=100,
-            large_pca_implementation="legacy",
+            clean_fspca_basis,
+            fspca_components=clean_fspca_basis.components + 1,
             nn_implementation="legacy",
             bispectrum_implementation="legacy",
         )
@@ -243,10 +242,9 @@ def test_incorrect_components(sim_fixture2):
     # Explicitly providing the same number should be okay.
     _ = RIRClass2D(
         clean_src,
-        clean_fspca_basis,  # 400 components
+        clean_fspca_basis,
         fspca_components=clean_fspca_basis.components,
-        bispectrum_components=100,
-        large_pca_implementation="legacy",
+        bispectrum_components=int(0.75 * clean_fspca_basis.components),
         nn_implementation="legacy",
         bispectrum_implementation="legacy",
         rng=SEED,
@@ -267,7 +265,6 @@ def test_RIR_legacy(basis, sim_fixture2):
         clean_src,
         clean_fspca_basis,
         bispectrum_components=42,
-        large_pca_implementation="legacy",
         nn_implementation="legacy",
         bispectrum_implementation="legacy",
         rng=SEED,
@@ -276,23 +273,72 @@ def test_RIR_legacy(basis, sim_fixture2):
     _ = rir.classify()
 
 
-def test_RIR_devel_disp(sim_fixture2):
+def test_RIR_sampled_matches_legacy(sim_fixture2):
     """
-    Currently just tests for runtime errors.
+    The "sampled" bispectrum and large PCA reproduce "legacy"
+    for the same rng.
     """
-    clean_src, fspca_basis = sim_fixture2[0], sim_fixture2[3]
+    clean_src, clean_fspca_basis = sim_fixture2[0], sim_fixture2[2]
 
-    # Use the basis class setup, only requires a Source.
-    rir = RIRClass2D(
-        clean_src,
-        fspca_components=fspca_basis.components,
-        bispectrum_components=fspca_basis.components - 1,
-        large_pca_implementation="legacy",
-        nn_implementation="legacy",
-        bispectrum_implementation="devel",
+    def _rir(implementation):
+        rir = RIRClass2D(
+            clean_src,
+            clean_fspca_basis,
+            fspca_components=clean_fspca_basis.components,
+            bispectrum_components=clean_fspca_basis.components // 2,
+            nn_implementation="legacy",
+            bispectrum_implementation=implementation,
+            rng=SEED,
+        )
+        # The legacy bispectrum always computes (up to) 300 compressed
+        # features, regardless of `bispectrum_components`.  Match it,
+        # bypassing the constructor's check against `fspca_components`.
+        rir.bispectrum_components = 300
+        return rir
+
+    results = []
+    for implementation in ["legacy", "sampled"]:
+        coef_b, coef_b_r = _rir(implementation).bispectrum(
+            Coef(clean_fspca_basis, clean_fspca_basis.spca_coef)
+        )
+        results.append((coef_b, coef_b_r, _rir(implementation).classify()))
+
+    (b0, r0, c0), (b1, r1, c1) = results
+    # Coefficients are single precision, which the implementations
+    # round at different steps before computing in double precision.
+    np.testing.assert_allclose(b1, b0, atol=1e-4)
+    np.testing.assert_allclose(r1, r0, atol=1e-4)
+    # classes, reflections
+    np.testing.assert_array_equal(c1[0], c0[0])
+    np.testing.assert_array_equal(c1[1], c0[1])
+
+
+def test_RIR_sampled_pca_matches_legacy(sim_fixture2):
+    """
+    The "sampled" large PCA reproduces "legacy" on a dense feature matrix.
+    """
+    clean_src = sim_fixture2[0]
+    rng = np.random.default_rng(SEED)
+    M = rng.standard_normal((clean_src.n, 500)) + 1j * rng.standard_normal(
+        (clean_src.n, 500)
     )
 
-    _ = rir.classify()
+    coefs = []
+    for implementation in ["legacy", "sampled"]:
+        rir = RIRClass2D(
+            clean_src,
+            fspca_components=100,
+            bispectrum_components=42,
+            nn_implementation="sklearn",
+            bispectrum_implementation=implementation,
+            rng=SEED,
+        )
+        coefs.append(rir.pca(M))
+
+    (b0, r0), (b1, r1) = coefs
+    assert b1.shape == (clean_src.n, 42)
+    np.testing.assert_allclose(b1, b0, atol=1e-10)
+    np.testing.assert_allclose(r1, r0, atol=1e-10)
 
 
 def test_RIR_sk(sim_fixture2):
@@ -307,11 +353,10 @@ def test_RIR_sk(sim_fixture2):
     rir = RIRClass2D(
         noisy_src,
         noisy_fspca_basis,
-        bispectrum_components=100,
+        bispectrum_components=int(0.75 * noisy_fspca_basis.components),
         sample_n=42,
-        large_pca_implementation="sklearn",
         nn_implementation="sklearn",
-        bispectrum_implementation="devel",
+        bispectrum_implementation="sampled",
         rng=SEED,
     )
 
@@ -372,31 +417,12 @@ def test_implementations(basis, sim_fixture2):
             nn_implementation="badinput",
         )
 
-    # Large PCA component
-    with pytest.raises(ValueError, match=r"Provided large_pca_implementation.*"):
-        _ = RIRClass2D(
-            clean_src,
-            clean_fspca_basis,
-            large_pca_implementation="badinput",
-        )
-
     # Bispectrum component
     with pytest.raises(ValueError, match=r"Provided bispectrum_implementation.*"):
         _ = RIRClass2D(
             clean_src,
             clean_fspca_basis,
             bispectrum_implementation="badinput",
-        )
-
-    # Legacy Bispectrum implies legacy bispectrum (they're integrated).
-    with pytest.raises(
-        ValueError, match=r'"legacy" bispectrum_implementation implies.*'
-    ):
-        _ = RIRClass2D(
-            clean_src,
-            clean_fspca_basis,
-            bispectrum_implementation="legacy",
-            large_pca_implementation="sklearn",
         )
 
     # Currently we only FSPCA Basis in RIRClass2D
@@ -424,7 +450,7 @@ def test_pca_y():
     # and once tranposed  so shape[0] < shape[1] (5, 150)
     for x in (iris.data, iris.data.T):
         # Run pca_y and check reconstruction holds
-        lsvec, svals, rsvec = pca_y(x, 5)
+        lsvec, svals, rsvec = _pca_y(x, 5)
 
         # svd ~~> A = U S V = (U S) V
         recon = np.dot(lsvec * svals, rsvec)
@@ -441,7 +467,7 @@ def test_bispect_overflow():
     with pytest.raises(ValueError, match="coef_norm should not be -inf"):
         # This should emit a warning before raising
         with pytest.warns(RuntimeWarning):
-            bispec_2drot_large(
+            _bispec_2drot_large(
                 coef=np.arange(10),
                 freqs=np.arange(1, 11),
                 eigval=np.arange(10),
