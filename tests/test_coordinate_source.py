@@ -945,3 +945,35 @@ def test_coordinate_source_bin_multiplier_check(bin_multiplier):
         _ = CentersCoordinateSource(
             [], pixel_size=1.0, particle_size=16, bin_multiplier=bin_multiplier
         )
+
+
+def test_coordinate_source_xy_cols(tmp_path):
+    """
+    Check `xy_cols` with a manually generated text coordinate file.
+    """
+
+    # Save dummy image data to MRC
+    data = rng.random((128, 128)).astype(np.float32)
+    mrc_path = tmp_path / "micrograph.mrc"
+    with mrcfile.new(mrc_path) as mrc:
+        mrc.set_data(data)
+        mrc.voxel_size = 1.23
+
+    # Centers (30, 40) and (70, 90) stored in columns 2 and 3
+    # Columns 0 and 1 are bogus
+    coord_path = tmp_path / "coordinates.coord"
+    with open(coord_path, "w") as f:
+        f.write("1 777 30 40 0.5\n")
+        f.write("2 777 70 90 0.7\n")
+
+    src = CentersCoordinateSource(
+        [(mrc_path, coord_path)], pixel_size=1.0, particle_size=16, xy_cols=(2, 3)
+    )
+
+    # Compare with manually computed lower left corner and box size.
+    assert [p[1] for p in src.particles] == [[22, 32, 16, 16], [62, 82, 16, 16]]
+
+    # Compare loaded image content with raw data.
+    imgs = src.images[:].asnumpy()
+    np.testing.assert_array_equal(imgs[0], data[32:48, 22:38])
+    np.testing.assert_array_equal(imgs[1], data[82:98, 62:78])
