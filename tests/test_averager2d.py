@@ -304,3 +304,48 @@ class BFSReddyChatterjiAverager2DTestCase(ReddyChatterjiAverager2DTestCase):
 
 class BFTAverager2DTestCase(BFSRAverager2DTestCase):
     averager = BFTAverager2D
+
+
+@pytest.mark.parametrize(
+    "averager, kwargs",
+    [
+        (BFRAverager2D, {}),
+        (BFTAverager2D, {"radius": 0}),
+        (BFTAverager2D, {"radius": 2}),
+    ],
+    ids=["BFR", "BFT-rotation-only", "BFT-shifts"],
+)
+def test_cache_coefs(averager, kwargs):
+    """
+    Stacking with `cache_coefs=True` reuses coefficients expanded once,
+    and matches stacking with images expanded per class.
+    """
+    dtype = np.float64
+    vol = Volume(
+        np.load(os.path.join(DATA_DIR, "clean70SRibosome_vol.npy")), dtype=dtype
+    ).downsample(32)
+    src = Simulation(vols=vol, L=vol.resolution, n=12, C=1, rng=12345, dtype=dtype)
+    src = src.cache()
+    basis = FFBBasis2D(src.L, dtype=dtype)
+
+    # Overlapping classes, so images are reused across classes.
+    rng = np.random.default_rng(0)
+    classes = np.stack([rng.permutation(src.n)[:4] for _ in range(6)])
+    classes[:, 0] = np.arange(6)
+    reflections = rng.random(classes.shape) < 0.3
+    reflections[:, 0] = False
+
+    avgs = []
+    for cache_coefs in [False, True]:
+        avgr = averager(basis, src, cache_coefs=cache_coefs, dtype=dtype, **kwargs)
+        avgs.append(avgr.average(classes, reflections).asnumpy())
+        assert (avgr._cached_coefs is not None) == cache_coefs
+
+    if kwargs.get("radius", 0) == 0:
+        # Same coefficients, same averages.
+        np.testing.assert_allclose(avgs[1], avgs[0], atol=1e-10)
+    else:
+        # Shifts are applied to coefficients (through the band limited
+        # basis) rather than to the images, so only approximately equal.
+        rel = np.linalg.norm(avgs[1] - avgs[0]) / np.linalg.norm(avgs[0])
+        assert rel < 0.05

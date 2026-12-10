@@ -118,6 +118,7 @@ class AligningAverager2D(Averager2D):
         image_stacker=None,
         batch_size=512,
         dtype=None,
+        cache_coefs=True,
     ):
         """
         :param composite_basis:  Basis to be used during class average composition (eg hi res Cartesian/FFB2D).
@@ -127,6 +128,14 @@ class AligningAverager2D(Averager2D):
             used during image stacking (averaging).  Defaults to MeanImageStacker.
         :param batch_size: Integer size of batches used for basis conversion.
         :param dtype: Numpy dtype to be used during alignment.
+        :param cache_coefs: Expand every `src` image in
+            `composite_basis` once, on first use, and reuse these
+            coefficients when stacking class averages.  This avoids
+            re-expanding each image for every class it belongs to,
+            at the cost of storing (src.n, composite_basis.count)
+            coefficients in memory.  Alignment still uses the images.
+            Default `True`.  The only reasons to disable are debugging
+            or limited memory.
         """
 
         super().__init__(
@@ -137,6 +146,9 @@ class AligningAverager2D(Averager2D):
         )
         # If alignment_basis is None, use composite_basis
         self.alignment_basis = alignment_basis or self.composite_basis
+
+        self.cache_coefs = cache_coefs
+        self._cached_coefs = None
 
         # If image_stacker is None, use mean
         self.image_stacker = image_stacker or MeanImageStacker()
@@ -223,7 +235,16 @@ class AligningAverager2D(Averager2D):
 
         def _innerloop(i):
             # Get coefs in Composite_Basis if not provided as an argument.
-            if coefs is None:
+            if coefs is None and self.cache_coefs:
+                # Reuse coefs of all `src` images, expanded once.
+                neighbors_coefs = self._composite_coefs()[classes[i]]
+                # Shifting coefs is a round trip through images,
+                #   skip when there is nothing to shift.
+                if shifts is not None and np.any(shifts[i]):
+                    neighbors_coefs = self.composite_basis.shift(
+                        neighbors_coefs, shifts[i]
+                    )
+            elif coefs is None:
                 # Retrieve relevant images directly from source.
                 neighbors_imgs = Image(self._cls_images(classes[i]))
 
@@ -265,6 +286,28 @@ class AligningAverager2D(Averager2D):
             )
 
         return Image(avgs)
+
+    def _composite_coefs(self):
+        """
+        Return `composite_basis` coefficients of all `src` images,
+        computing them on first use.
+
+        :return: `Coef` instance with shape (src.n, composite_basis.count).
+        """
+        if self._cached_coefs is None:
+            coefs = np.empty((self.src.n, self.composite_basis.count), dtype=self.dtype)
+            for start in trange(
+                0,
+                self.src.n,
+                self.batch_size,
+                desc=f"Expanding images in {self.composite_basis.__class__.__name__}",
+            ):
+                end = min(start + self.batch_size, self.src.n)
+                imgs = Image(self._cls_images(np.arange(start, end)))
+                coefs[start:end] = self.composite_basis.evaluate_t(imgs).asnumpy()
+            self._cached_coefs = Coef(self.composite_basis, coefs)
+
+        return self._cached_coefs
 
     def _shift_search_grid(self, L, radius, roll_zero=False, sub_pixel=1):
         """
@@ -316,6 +359,7 @@ class BFSRAverager2D(AligningAverager2D):
         radius=None,
         batch_size=512,
         dtype=None,
+        cache_coefs=True,
     ):
         """
         See AligningAverager2D adds `n_angles` and `radius`.
@@ -330,6 +374,7 @@ class BFSRAverager2D(AligningAverager2D):
             alignment_basis,
             batch_size=batch_size,
             dtype=dtype,
+            cache_coefs=cache_coefs,
         )
 
         self.n_angles = n_angles
@@ -793,6 +838,7 @@ class BFTAverager2D(AligningAverager2D):
         sub_pixel=1,
         batch_size=512,
         dtype=None,
+        cache_coefs=True,
     ):
         """
         See AligningAverager2D. Adds `n_angles`, `n_radial`, `radius`, `sub_pixel`.
@@ -811,6 +857,7 @@ class BFTAverager2D(AligningAverager2D):
             alignment_basis,
             batch_size=batch_size,
             dtype=dtype,
+            cache_coefs=cache_coefs,
         )
 
         self.n_angles = n_angles
