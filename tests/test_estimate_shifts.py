@@ -53,29 +53,29 @@ def dtype(request):
 def volume(resolution, symmetry, dtype):
     if symmetry is None:
         return AsymmetricVolume(
-            L=resolution, C=1, K=25, dtype=dtype, seed=SEED
+            L=resolution, C=1, K=25, dtype=dtype, rng=SEED
         ).generate()
 
     if symmetry.startswith("C"):
         order = int(symmetry[1:])
         return CnSymmetricVolume(
-            L=resolution, C=1, order=order, K=25, dtype=dtype, seed=SEED
+            L=resolution, C=1, order=order, K=25, dtype=dtype, rng=SEED
         ).generate()
 
     if symmetry.startswith("D"):
         order = int(symmetry[1:])
         return DnSymmetricVolume(
-            L=resolution, C=1, order=order, K=25, dtype=dtype, seed=SEED
+            L=resolution, C=1, order=order, K=25, dtype=dtype, rng=SEED
         ).generate()
 
     if symmetry == "T":
         return TSymmetricVolume(
-            L=resolution, C=1, K=25, dtype=dtype, seed=SEED
+            L=resolution, C=1, K=25, dtype=dtype, rng=SEED
         ).generate()
 
     if symmetry == "O":
         return OSymmetricVolume(
-            L=resolution, C=1, K=25, dtype=dtype, seed=SEED
+            L=resolution, C=1, K=25, dtype=dtype, rng=SEED
         ).generate()
 
 
@@ -93,7 +93,7 @@ def estimator(volume):
         vols=volume,
         amplitudes=1,
         offsets=offsets,
-        seed=SEED,
+        rng=SEED,
     ).cache()
 
     orient_est = Orient3D(src)
