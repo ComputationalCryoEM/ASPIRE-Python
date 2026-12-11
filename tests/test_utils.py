@@ -25,6 +25,7 @@ from aspire.utils import (
     physical_core_cpu_suggestion,
     powerset,
     rename_with_timestamp,
+    resolve_memory_size_limit,
     utest_tolerance,
     virtual_core_cpu_suggestion,
 )
@@ -520,3 +521,36 @@ def test_atleast1d():
     ref = np.atleast_1d(x)
     np.testing.assert_allclose(xp.asnumpy(y), ref)
     np.testing.assert_allclose(xp.asnumpy(y2), ref)
+
+
+@pytest.mark.parametrize(
+    "limit, expected",
+    [
+        (0, 0),
+        (2e9, 2000000000),
+        (1234, 1234),
+        ("0%", 0),
+        ("25%", 250),
+        (" 12.5% ", 125),
+        ("100%", 1000),
+    ],
+)
+def test_resolve_memory_size_limit(monkeypatch, limit, expected):
+    """
+    Memory limits given as bytes or percent of (mocked) physical memory.
+    """
+
+    class _Mem:
+        total = 1000
+
+    monkeypatch.setattr(
+        "aspire.utils.memory.psutil.virtual_memory",
+        lambda: _Mem(),
+    )
+    assert resolve_memory_size_limit(limit) == expected
+
+
+@pytest.mark.parametrize("limit", [-1, "25", "abc%", "-1%", "101%"])
+def test_resolve_memory_size_limit_errors(limit):
+    with pytest.raises(ValueError, match="mem_sz_lmt"):
+        resolve_memory_size_limit(limit)
