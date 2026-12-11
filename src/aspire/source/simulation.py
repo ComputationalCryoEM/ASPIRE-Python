@@ -271,11 +271,12 @@ class Simulation(ImageSource):
         ]
 
         # Unpack the `filter_stack` params across images using `filter_indices` mapping
-        # Note this does not include the B factor term (hence the truncation)
+        # Note this does not include the B factor term,
         #   B factor term looks unique to ASPIRE, should we add to star if used?
-        filter_stack_params = self.filter_stack._ctf_params()[
-            :, :6
-        ]  # params per filter
+        fs = self.filter_stack
+        filter_stack_params = np.column_stack(
+            [fs.voltage, fs.defocus_u, fs.defocus_v, fs.defocus_ang, fs.Cs, fs.alpha]
+        )  # params per filter
         image_filter_values = np.zeros(
             (len(filter_indices), len(CTFFilter_attributes))
         )  # params per image

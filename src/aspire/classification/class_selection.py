@@ -24,7 +24,7 @@ import numpy as np
 
 from aspire.classification import Averager2D
 from aspire.image import Image
-from aspire.utils import grid_2d
+from aspire.utils import grid_2d, resolve_memory_size_limit
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +252,7 @@ class GlobalClassSelector(ClassSelector):
     passing over all class average images.
     """
 
-    def __init__(self, averager, quality_function, heap_size_limit_bytes=2e9):
+    def __init__(self, averager, quality_function, heap_size_limit_bytes="25%"):
         """
         Initializes a GlobalClassSelector.
 
@@ -268,8 +268,9 @@ class GlobalClassSelector(ClassSelector):
             but extending `ImageQualityFunction` is recommended.  For
             example, this module provides methods for variance and SNR
             based quality.
-        :param heap_size_limit_bytes: Max heap size in Bytes.
-            Defaults 2GB, 0 will disable.
+        :param heap_size_limit_bytes: Max heap size in Bytes, or a
+            string percent of total physical memory such as `"25%"`.
+            Defaults `"25%"`, 0 will disable.
         """
         self.averager = averager
         if not isinstance(self.averager, Averager2D):
@@ -292,7 +293,7 @@ class GlobalClassSelector(ClassSelector):
         # Note the default implementation is min heap, so `pop` returns smallest value.
         self.heap = []
 
-        self._heap_limit_bytes = int(heap_size_limit_bytes)
+        self._heap_limit_bytes = resolve_memory_size_limit(heap_size_limit_bytes)
         self._heap_item_size = self.averager.src.L**2 * self.averager.dtype.itemsize
 
     @property
@@ -666,14 +667,15 @@ class GlobalVarianceClassSelector(GlobalClassSelector):
     Requires aligning the entire set of class averages.
     """
 
-    def __init__(self, averager, heap_size_limit_bytes=2e9):
+    def __init__(self, averager, heap_size_limit_bytes="25%"):
         """
         See `GlobalClassSelector` and `VarianceImageQualityFunction`
         for additional documentation.
 
         :param averager: An Averager2D subclass.
-        :param heap_size_limit_bytes: Max heap size in Bytes.
-            Defaults 2GB, 0 will disable.
+        :param heap_size_limit_bytes: Max heap size in Bytes, or a
+            string percent of total physical memory such as `"25%"`.
+            Defaults `"25%"`, 0 will disable.
         """
         super().__init__(
             averager=averager,

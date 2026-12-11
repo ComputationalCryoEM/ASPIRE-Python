@@ -5,6 +5,7 @@ from heapq import heappush, heappushpop
 from itertools import product, repeat
 
 import numpy as np
+import psutil
 import pytest
 
 from aspire.basis import FBBasis2D, FFBBasis2D, FLEBasis2D, FPSWFBasis2D, PSWFBasis2D
@@ -14,6 +15,7 @@ from aspire.classification import (
     BumpWeightedVarianceImageQualityFunction,
     DistanceClassSelector,
     GlobalClassSelector,
+    GlobalVarianceClassSelector,
     GlobalWithRepulsionClassSelector,
     NeighborVarianceClassSelector,
     NeighborVarianceWithRepulsionClassSelector,
@@ -167,7 +169,6 @@ def classifier(class_sim_fixture):
         bispectrum_components=51,  # Compressed Features after last PCA stage.
         n_nbor=10,
         sample_n=50000,
-        large_pca_implementation="legacy",
         nn_implementation="legacy",
         bispectrum_implementation="legacy",
         rng=SEED,
@@ -233,6 +234,17 @@ def test_heap_helper():
     popped = heappushpop(test_heap, b)
 
     assert popped == a, "Failed to pop min item"
+
+
+def test_global_selector_default_heap_limit(class_sim_fixture):
+    """
+    Default heap limit is 25% of the machine's physical memory.
+    """
+    averager = BFRAverager2D(FFBBasis2D(class_sim_fixture.L), class_sim_fixture)
+    selector = GlobalVarianceClassSelector(averager)
+    total = psutil.virtual_memory().total
+    assert selector._heap_limit_bytes == int(total * 25 / 100)
+    assert 0 < selector._heap_limit_bytes < total
 
 
 @pytest.fixture(scope="module")

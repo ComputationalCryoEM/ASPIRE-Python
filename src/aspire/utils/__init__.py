@@ -52,6 +52,7 @@ from .matrix import (
     vec_to_symmat,
     vec_to_symmat_iso,
 )
+from .memory import resolve_memory_size_limit
 from .multiprocessing import (
     mem_based_cpu_suggestion,
     num_procs_suggestion,

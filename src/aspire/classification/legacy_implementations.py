@@ -7,7 +7,7 @@ from scipy.linalg import qr
 logger = logging.getLogger(__name__)
 
 
-def pca_y(x, k, num_iters=2, rng=None):
+def _pca_y(x, k, num_iters=2, rng=None):
     """
     PCA using QR factorization.
 
@@ -77,7 +77,7 @@ def pca_y(x, k, num_iters=2, rng=None):
     return u, s, v
 
 
-def bispec_operator_1(freqs):
+def _bispec_operator_1(freqs):
     max_freq = np.max(freqs)
     count = 0
     for i in range(2, max_freq):
@@ -126,7 +126,7 @@ def bispec_operator_1(freqs):
     return o1, o2
 
 
-def bispec_2drot_large(coef, freqs, eigval, alpha, sample_n, rng=None):
+def _bispec_2drot_large(coef, freqs, eigval, alpha, sample_n, rng=None):
     """
     alpha 1/3
     sample_n 4000
@@ -142,7 +142,7 @@ def bispec_2drot_large(coef, freqs, eigval, alpha, sample_n, rng=None):
     phase = coef[freqs_not_zero] / np.absolute(coef[freqs_not_zero])
     phase = np.arctan2(np.imag(phase), np.real(phase))
     eigval = eigval[freqs_not_zero]
-    o1, o2 = bispec_operator_1(freqs[freqs_not_zero])
+    o1, o2 = _bispec_operator_1(freqs[freqs_not_zero])
 
     # GBW, naively handle vanishing eigvals.
     #  This became a problem with very noisy images...
@@ -157,7 +157,7 @@ def bispec_2drot_large(coef, freqs, eigval, alpha, sample_n, rng=None):
     m = np.exp(o1 * coef_norm + 1j * o2 * phase)
 
     # svd of the reduced bispectrum
-    u, s, v = pca_y(m, min(300, len(m)), rng=rng)
+    u, s, v = _pca_y(m, min(300, len(m)), rng=rng)
 
     coef_b = np.einsum("i, ij -> ij", s, np.conjugate(v))
     coef_b_r = np.conjugate(u.T).dot(np.conjugate(m))
