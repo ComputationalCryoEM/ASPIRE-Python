@@ -143,10 +143,6 @@ def _estimate_inplane_rotations(vis, pf, max_shift, shift_step, order, degree_re
     # they correspond to the ordered tuples (i, j), for i<j.
     for i in range(n_img):
         pf_i = pf[i]
-
-        # Generate shifted versions of images.
-        pf_i_shifted = pf_i[None] * shift_phases[:, None]
-
         Ri_tilde = Ri_tildes[i]
 
         # Compute part of Ri_tilde.T[None] @ R_theta_ijs @ Rj_tilde[None]
@@ -168,10 +164,11 @@ def _estimate_inplane_rotations(vis, pf, max_shift, shift_step, order, degree_re
             c1s = _cl_angles_to_ind(c1s, n_theta)
             c2s = _cl_angles_to_ind(c2s, n_theta)
 
-            # Perform correlation, corrs is shape n_shifts x len(theta_ijs).
-            pf_i_sel = pf_i_shifted[:, c1s, :]  # (n_shifts, n_angles, n_rad)
-            pf_j_sel = (pf_j[c2s, :]).conj()  # (n_angles, n_rad)
-            corrs = (pf_i_sel * pf_j_sel[None, ...]).sum(axis=-1)
+            # Multiply each pair of common-line rays at every radial frequency.
+            ray_products = pf_i[c1s, :] * pf_j[c2s, :].conj()
+
+            # Apply every trial shift and sum over radial frequencies.
+            corrs = shift_phases @ ray_products.T  # (n_shifts, n_angles)
 
             # Reshape to group by shift and symmetric order.
             corrs = corrs.reshape((n_shifts, order, len(theta_ijs) // order))
