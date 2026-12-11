@@ -626,11 +626,15 @@ class DiagMatrix:
 
     def solve(self, b):
         """
-        For this `DiagMatrix` `a` and vector `b`.
-        solve a x = b for `x`.
+        For this `DiagMatrix` `a`, solve `a x = b` for `x`.
 
-        :param b: Right hand side, Numpy array.
-        :return: `DiagMatrix`, solution `x`.
+        Like `BlkDiagMatrix.solve` and `apply`, `b` may be a single
+        coefficient vector or a matrix whose columns are coefficient
+        vectors, each solved separately.
+
+        :param b: Right hand side, Numpy array shaped (count,)
+            or (count, n).
+        :return: Numpy array `x`, same shape as `b`.
         """
 
         if self.stack_shape != ():
@@ -638,4 +642,11 @@ class DiagMatrix:
                 f"`solve` only implemented for singletons at this time, received {self.stack_shape}."
             )
 
-        return DiagMatrix(b / self._data)
+        b = np.asarray(b)
+        if b.shape[0] != self.count:
+            raise RuntimeError(
+                f"Sizes of `self` ({self.count}) and `b` {b.shape} are not compatible."
+            )
+
+        # Divide each column (coefficient vector) by the diagonal.
+        return b / self.asnumpy().reshape((self.count,) + (1,) * (b.ndim - 1))

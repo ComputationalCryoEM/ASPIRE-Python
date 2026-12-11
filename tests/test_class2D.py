@@ -308,9 +308,17 @@ def test_RIR_sampled_matches_legacy(sim_fixture2):
     # round at different steps before computing in double precision.
     np.testing.assert_allclose(b1, b0, atol=1e-4)
     np.testing.assert_allclose(r1, r0, atol=1e-4)
-    # classes, reflections
-    np.testing.assert_array_equal(c1[0], c0[0])
-    np.testing.assert_array_equal(c1[1], c0[1])
+
+    # classes, reflections, distances
+    # Near-tied neighbors may swap order under single precision rounding,
+    # so compare each image's set of (neighbor, reflection) pairs,
+    # and the sorted distances within tolerance.
+    def _pairs(c):
+        classes, refl = c[0], c[1]
+        return np.sort(classes + (classes.max() + 1) * refl.astype(int), axis=1)
+
+    np.testing.assert_array_equal(_pairs(c1), _pairs(c0))
+    np.testing.assert_allclose(c1[2], c0[2], rtol=1e-4, atol=1e-6)
 
 
 def test_RIR_sampled_pca_matches_legacy(sim_fixture2):
